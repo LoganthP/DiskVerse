@@ -41,7 +41,11 @@ pub fn assess(modified: i64, created: i64, now: i64) -> Dates {
 impl Dates {
     /// Days without a change on this disk; `None` when no trustworthy date exists.
     pub fn idle_days(&self, now: i64) -> Option<i64> {
-        (self.trust != Trust::Unreliable).then(|| (now - self.since).max(0) / DAY_MS)
+        if self.trust == Trust::Unreliable {
+            None
+        } else {
+            Some((now - self.since).max(0) / DAY_MS)
+        }
     }
 }
 
