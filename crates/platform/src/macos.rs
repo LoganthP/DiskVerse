@@ -29,7 +29,7 @@ pub fn volumes() -> Vec<Volume> {
                 return None;
             }
             let unit = s.f_bsize as u64;
-            let total = s.f_blocks as u64 * unit;
+            let total = s.f_blocks * unit;
             if total == 0 {
                 return None;
             }
@@ -52,8 +52,8 @@ pub fn volumes() -> Vec<Volume> {
                 },
                 external: local && !system,
                 total,
-                used: total.saturating_sub(s.f_bfree as u64 * unit),
-                available: s.f_bavail as u64 * unit,
+                used: total.saturating_sub(s.f_bfree * unit),
+                available: s.f_bavail * unit,
                 is_system: system,
                 mount,
             })
