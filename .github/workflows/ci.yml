@@ -26,6 +26,12 @@ jobs:
       - run: cargo fmt --all --check
         if: runner.os == 'Linux'
       - run: cargo clippy -p diskverse-platform -p diskverse-core -p diskverse-bridge --all-targets -- -D warnings
+      # macOS defaults to /private/var, which DiskVerse correctly protects.
+      - name: Use a user-owned temporary directory for macOS tests
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p "$HOME/diskverse-tests"
+          echo "TMPDIR=$HOME/diskverse-tests" >> "$GITHUB_ENV"
       # Real filesystem tests, including the real Recycle Bin on Windows.
       - run: cargo test -p diskverse-platform -p diskverse-core --no-fail-fast
 
