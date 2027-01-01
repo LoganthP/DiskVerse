@@ -1,0 +1,10 @@
+node_modules/
+dist/
+target/
+test-results/
+playwright-report/
+src-tauri/gen/schemas/
+release/
+*.log
+.DS_Store
+*.key

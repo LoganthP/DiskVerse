@@ -1,0 +1,2 @@
+0b941653cbd4146c4198d646a4ab3c121d2ba8cd2e3523dd17cf650584a4adb8  DiskVerse_1.2.0_x64-setup.exe
+098bf20eab67193a16f2d8c00468ff15d46d1069399b60fd2724d4fc0f4cf2e0  DiskVerse-1.2.0-source.tar.gz

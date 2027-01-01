@@ -1,0 +1,13 @@
+[package]
+name = "diskverse-bridge"
+description = "Development-only localhost bridge used by the Playwright suite. Never shipped."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+diskverse-core = { path = "../core" }
+serde_json.workspace = true
+parking_lot.workspace = true
+tiny_http = "0.12"

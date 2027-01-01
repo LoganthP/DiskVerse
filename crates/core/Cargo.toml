@@ -1,0 +1,33 @@
+[package]
+name = "diskverse-core"
+description = "DiskVerse storage analysis engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+diskverse-platform = { path = "../platform" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+parking_lot.workspace = true
+tracing.workspace = true
+rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
+blake3 = "1.8"
+lz4_flex = "0.11"
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+crossbeam-channel = "0.5"
+trash = "=5.4.2"
+notify = "8"
+opener = { version = "0.8", features = ["reveal"] }
+globset = "0.4"
+strum = { version = "0.27", features = ["derive"] }
+pdf-writer = "0.14"
+ttf-parser = "0.25"
+subsetter = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[[example]]
+name = "bench"

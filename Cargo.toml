@@ -1,0 +1,31 @@
+[workspace]
+resolver = "2"
+members = ["crates/platform", "crates/core", "crates/bridge", "src-tauri"]
+default-members = ["crates/platform", "crates/core", "crates/bridge"]
+
+[workspace.package]
+version = "1.2.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+parking_lot = "0.12"
+tracing = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# The engine reads millions of entries; without optimization the development build feels broken.
+[profile.dev.package.diskverse-core]
+opt-level = 3
+[profile.dev.package.diskverse-platform]
+opt-level = 3
