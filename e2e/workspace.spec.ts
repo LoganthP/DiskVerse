@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { expect, test } from './fixture';
+import { binName, expect, test } from './fixture';
 
 /** A small valid picture. */
 function png(w: number, h: number): Buffer {
@@ -131,7 +131,7 @@ test('an unplugged drive stays explorable and offers nothing that cannot work', 
   const inspector = page.getByTestId('inspector');
   await expect(inspector).toContainText('drive is not connected');
   await expect(inspector).toContainText('6.0 MB');
-  for (const n of ['Open', 'Show', 'Preview', 'Add to review', 'Move to Trash']) await expect(inspector.getByRole('button', { name: n, exact: true })).toBeDisabled();
+  for (const n of ['Open', 'Show', 'Preview', 'Add to review', `Move to ${binName}`]) await expect(inspector.getByRole('button', { name: n, exact: true })).toBeDisabled();
   fs.renameSync(away, rig.root);
 });
 
@@ -147,7 +147,7 @@ test('a pasted path opens its scan and highlights the file', async ({ rig, page 
   await expect(page.getByTestId('crumb-selected')).toContainText('report.pdf');
   await expect(page.getByTestId('folder-list').getByRole('row', { selected: true })).toContainText('report.pdf');
   await page.keyboard.press('Control+k');
-  await page.getByRole('combobox', { name: 'Search files, folders and actions' }).fill('/no/such/place');
+  await page.getByRole('combobox', { name: 'Search files, folders and actions' }).fill(path.join(rig.dir, 'outside-scan'));
   await expect(page.getByText('No scan covers this path')).toBeVisible();
 });
 

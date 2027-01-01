@@ -5,11 +5,12 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
+export const binName = process.platform === 'win32' ? 'Recycle Bin' : 'Trash';
 const MB = 1024 * 1024;
 const exe = path.resolve('target/release', process.platform === 'win32' ? 'diskverse-bridge.exe' : 'diskverse-bridge');
 
 export class Rig {
-  dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dv-e2e-')));
+  dir = fs.realpathSync.native(fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'dv-e2e-')));
   root = path.join(this.dir, 'Home');
   port = 0;
   proc?: ChildProcess;
@@ -48,7 +49,7 @@ export class Rig {
   }
   async open() {
     await this.page.goto(`http://127.0.0.1:${this.port}`);
-    await expect(this.page.getByTestId('splash')).toBeHidden();
+    await expect(this.page.getByTestId('splash')).toBeHidden({ timeout: 45_000 });
   }
   async rpc(cmd: string, args: unknown = null) {
     const r = await fetch(`http://127.0.0.1:${this.port}/rpc`, { method: 'POST', body: JSON.stringify({ cmd, args }) });

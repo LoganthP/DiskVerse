@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, test } from './fixture';
+import { binName, expect, test } from './fixture';
 
 test('first start explains, asks, and scans only what was chosen', async ({ rig, page }) => {
   rig.file('Videos/a.mp4', 3);
@@ -13,7 +13,7 @@ test('first start explains, asks, and scans only what was chosen', async ({ rig,
   await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page.getByRole('button', { name: 'Start scan' })).toBeDisabled();
   expect(await rig.rpc('snapshots')).toEqual([]);
-  await page.getByLabel('Folder path').fill('/definitely/not/here');
+  await page.getByLabel('Folder path').fill(path.join(rig.root, 'definitely', 'not', 'here'));
   await page.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('does not exist');
   await page.getByLabel('Folder path').fill(rig.root);
@@ -110,9 +110,12 @@ test('map, list, breadcrumbs and inspector stay in step', async ({ rig, page }) 
   const r = Math.min(box.width, box.height) / 2 - 8;
   await page.waitForTimeout(500);
   await page.mouse.dblclick(box.x + box.width / 2 + r * 0.4, box.y + box.height / 2);
-  await expect(crumbs).toContainText('Videos');
-  await page.waitForTimeout(500);
-  await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(crumbs).toContainText('Videos/2026');
+  await expect(page.getByTestId('folder-list')).toContainText('trip.mp4');
+  // Wait for the new folder to render before the 380 ms ring transition.
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await page.waitForTimeout(800);
+  await map.dblclick();
   await expect(crumbs).not.toContainText('2026');
   await crumbs.getByRole('button', { name: 'Home' }).click();
 
@@ -204,7 +207,7 @@ test('duplicates: search, review, trash, history and restart', async ({ rig, pag
   await page.getByRole('button', { name: 'Cleanups' }).click();
   await expect(page.getByTestId('cleanup-log')).toContainText('1 of 1 item moved');
   await rig.nav('Storage Universe');
-  await expect(page.getByText(/1 file moved to the Trash since this scan/)).toBeVisible();
+  await expect(page.getByText(`1 file moved to the ${binName} since this scan`)).toBeVisible();
 });
 
 test('planner explains, queues, blocks changed files and respects protection', async ({ rig, page }) => {
@@ -234,7 +237,7 @@ test('planner explains, queues, blocks changed files and respects protection', a
   await expect(dialog).toContainText('Changed since you reviewed it');
   await expect(dialog.getByRole('button', { name: /^Move 0/ })).toBeDisabled();
   await dialog.getByRole('button', { name: 'Use current version' }).click();
-  await expect(dialog.getByRole('button', { name: 'Move to Trash' })).toBeEnabled();
+  await expect(dialog.getByRole('button', { name: `Move to ${binName}` })).toBeEnabled();
   await dialog.getByRole('button', { name: /^Keep (it|everything)/ }).click();
   expect(fs.existsSync(film)).toBe(true);
 });
@@ -296,14 +299,15 @@ test('history: details, export and confirmed deletion', async ({ rig, page }) =>
 });
 
 test('settings persist and hostile file names stay text', async ({ rig, page }) => {
-  rig.file('<img src=x onerror=alert(1)>.txt', 1);
+  const hostile = process.platform === 'win32' ? '&lt;img src=x onerror=alert(1)&gt;.txt' : '<img src=x onerror=alert(1)>.txt';
+  rig.file(hostile, 1);
   await rig.settings();
   await rig.scan();
   let dialogs = 0;
   page.on('dialog', (d) => { dialogs++; d.dismiss(); });
   await rig.open();
   await rig.nav('Storage Universe');
-  await expect(page.getByTestId('folder-list')).toContainText('<img src=x onerror=alert(1)>.txt');
+  await expect(page.getByTestId('folder-list')).toContainText(hostile);
   expect(await page.locator('img').count()).toBe(0);
   await rig.nav('Settings');
   await page.getByRole('button', { name: 'Light' }).click();

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
-import { expect, test, type Rig } from './fixture';
+import { binName, expect, test, type Rig } from './fixture';
 
 const inspector = (p: Page) => p.getByTestId('inspector');
 const act = (p: Page, name: string | RegExp) => inspector(p).getByTestId('item-actions').getByRole('button', { name, exact: typeof name === 'string' });
@@ -21,7 +21,7 @@ test('a folder goes to review once, can be found there again and is never touche
   const id = await universe(rig);
   await row(page, 'Old films').click();
   // The order people rely on.
-  await expect(inspector(page).getByTestId('item-actions').getByRole('button')).toHaveText(['Explore', 'Open', 'Show', 'Copy path', 'Skip', 'Add to review', 'Move to Trash']);
+  await expect(inspector(page).getByTestId('item-actions').getByRole('button')).toHaveText(['Explore', 'Open', 'Show', 'Copy path', 'Skip', 'Add to review', `Move to ${binName}`]);
   await act(page, 'Add to review').dblclick();
   await expect(page.getByText('“Old films” added to review. Nothing was moved.')).toBeVisible();
   await expect(act(page, 'Already added')).toBeVisible();
@@ -58,16 +58,16 @@ test('moving a folder explains it, asks first, and everything follows', async ({
   rig.file('Keep/c.txt', 1);
   await universe(rig);
   await row(page, 'Old films').dblclick();
-  await act(page, 'Move to Trash').click();
+  await act(page, `Move to ${binName}`).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByRole('heading').first()).toHaveText('Move this folder to the Trash?');
+  await expect(dialog.getByRole('heading').first()).toHaveText(`Move this folder to the ${binName}?`);
   await expect(dialog).toContainText('A folder moves with everything in it. 1 folder with 2 files and 1 subfolder');
   await expect(dialog.locator('[data-state=ready]')).toContainText(path.join(rig.root, 'Old films'));
   // Leaving changes nothing.
   await dialog.getByRole('button', { name: 'Keep it' }).click();
   expect(fs.existsSync(path.join(rig.root, 'Old films/b.mkv'))).toBe(true);
-  await act(page, 'Move to Trash').click();
-  await dialog.getByRole('button', { name: 'Move to Trash' }).dblclick();
+  await act(page, `Move to ${binName}`).click();
+  await dialog.getByRole('button', { name: `Move to ${binName}` }).dblclick();
   const report = page.getByTestId('cleanup-report');
   await expect(report).toContainText('1 folder');
   await expect(report).toContainText('2 files in all');
@@ -78,11 +78,11 @@ test('moving a folder explains it, asks first, and everything follows', async ({
   await expect(page.getByRole('navigation', { name: 'Folder path' }).getByRole('button')).toHaveCount(1);
   await expect(row(page, 'Keep')).toBeVisible();
   await expect(page.getByTestId('folder-list').getByRole('row')).toHaveCount(1);
-  await expect(page.getByText(/2 files moved to the Trash since this scan/)).toBeVisible();
+  await expect(page.getByText(`2 files moved to the ${binName} since this scan`)).toBeVisible();
   await expect(inspector(page)).toContainText('1.0 MB');
   await rig.nav('History');
   await page.getByRole('button', { name: 'Cleanups' }).click();
-  await expect(page.getByTestId('cleanup-log')).toContainText('1 of 1 item moved to Trash with 2 files');
+  await expect(page.getByTestId('cleanup-log')).toContainText(`1 of 1 item moved to ${binName} with 2 files`);
   expect(await rig.rpc('cleanupHistory')).toHaveLength(1);
 });
 
@@ -101,11 +101,11 @@ test('a selection with overlaps is counted once, and a failure stays for review'
   await expect(bar).toContainText('2 items selected');
   await expect(bar).toContainText('9.0 MB file size');
   await expect(bar).toContainText('3 files in all');
-  await bar.getByRole('button', { name: 'Move to Trash' }).click();
+  await bar.getByRole('button', { name: `Move to ${binName}` }).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByRole('button', { name: 'Move 2 to Trash' })).toBeEnabled();
+  await expect(dialog.getByRole('button', { name: `Move 2 to ${binName}` })).toBeEnabled();
   rig.file('B/late.bin', 1);
-  await dialog.getByRole('button', { name: 'Move 2 to Trash' }).click();
+  await dialog.getByRole('button', { name: `Move 2 to ${binName}` }).click();
   await expect(dialog.getByRole('heading').first()).toHaveText('Partly done');
   await expect(page.getByTestId('cleanup-report')).toContainText('Its contents changed after you confirmed');
   await expect(page.getByTestId('cleanup-report')).toContainText('waits in your review list');
@@ -113,12 +113,14 @@ test('a selection with overlaps is counted once, and a failure stays for review'
   await expect(page.getByTestId('cleanup-queue').getByRole('row')).toHaveCount(1);
   await expect(page.getByTestId('cleanup-queue')).toContainText('B');
   expect([fs.existsSync(path.join(rig.root, 'A')), fs.existsSync(path.join(rig.root, 'B/z.bin'))]).toEqual([false, true]);
+  // The previous dialog must finish closing before the next review opens.
+  await expect(dialog).toHaveCount(0);
   // Now as it is today.
-  await page.getByRole('button', { name: 'Move 1 to Trash' }).click();
+  await page.getByRole('button', { name: `Move 1 to ${binName}` }).click();
   await expect(dialog.locator('[data-state=changed]')).toContainText('Changed since you reviewed it: 1 file then, 2 files now');
   await dialog.getByRole('button', { name: 'Use current version' }).click();
-  await dialog.getByRole('button', { name: 'Move to Trash' }).click();
-  await expect(dialog.getByRole('heading').first()).toHaveText('Moved to Trash');
+  await dialog.getByRole('button', { name: `Move to ${binName}` }).click();
+  await expect(dialog.getByRole('heading').first()).toHaveText(`Moved to ${binName}`);
   expect(fs.existsSync(path.join(rig.root, 'B'))).toBe(false);
 });
 
@@ -140,14 +142,14 @@ test('large files: clicks, ticks, menu and bulk actions do not get in each other
   await file('b.iso').getByRole('checkbox').click();
   await expect(page.getByTestId('bulk-bar')).toContainText('17.0 MB file size');
   await page.getByTestId('bulk-bar').getByRole('button', { name: 'Copy paths' }).click();
-  expect((await page.evaluate(() => navigator.clipboard.readText())).split('\n').sort()).toEqual(['a', 'b'].map((n) => path.join(rig.root, `Big/${n}.iso`)));
+  expect((await page.evaluate(() => navigator.clipboard.readText())).split(/\r?\n/).sort()).toEqual(['a', 'b'].map((n) => path.join(rig.root, `Big/${n}.iso`)));
   // Keyboard: space ticks, the menu key opens the menu, arrows move, Escape returns.
   await file('c.iso').focus();
   await page.keyboard.press(' ');
   await expect(page.getByTestId('bulk-bar')).toContainText('3 items selected');
   await page.keyboard.press('Shift+F10');
   await expect(page.getByRole('menu')).toBeVisible();
-  await expect(page.getByRole('menuitem')).toHaveText(['Show 3 in the file manager', 'Copy 3 paths', 'Add 3 to review', 'Move 3 to Trash']);
+  await expect(page.getByRole('menuitem')).toHaveText(['Show 3 in the file manager', 'Copy 3 paths', 'Add 3 to review', `Move 3 to ${binName}`]);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menu')).toHaveCount(0);
   await expect(file('c.iso')).toBeFocused();
@@ -159,8 +161,8 @@ test('large files: clicks, ticks, menu and bulk actions do not get in each other
   await page.getByTestId('bulk-bar').getByRole('button', { name: 'Add to review' }).click();
   await expect(page.getByTestId('review-count')).toHaveAttribute('data-n', '4');
   expect(await rig.rpc('queue', { snapshot: id })).toHaveLength(4);
-  await page.getByTestId('bulk-bar').getByRole('button', { name: 'Move to Trash' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Move 3 to Trash' }).click();
+  await page.getByTestId('bulk-bar').getByRole('button', { name: `Move to ${binName}` }).click();
+  await page.getByRole('dialog').getByRole('button', { name: `Move 3 to ${binName}` }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click();
   await expect(page.getByRole('grid', { name: 'Files' }).getByRole('row')).toHaveCount(1);
   await expect(page.getByTestId('bulk-bar')).toHaveCount(0);
@@ -174,12 +176,12 @@ test('the same menu works on the map, and deep results can be reviewed from ther
   await universe(rig);
   await row(page, 'Big').click({ button: 'right' });
   const items = page.getByRole('menuitem');
-  await expect(items).toHaveText(['Explore', 'Open', 'Show in the file manager', 'Copy path', 'Skip in future scans', 'Add to review', 'Move to Trash']);
+  await expect(items).toHaveText(['Explore', 'Open', 'Show in the file manager', 'Copy path', 'Skip in future scans', 'Add to review', `Move to ${binName}`]);
   await items.filter({ hasText: 'Add to review' }).click();
   await expect(page.getByTestId('review-count')).toHaveAttribute('data-n', '1');
   await row(page, 'Big').click({ button: 'right' });
   await expect(items.filter({ hasText: 'Already in review' })).toBeVisible();
-  await items.filter({ hasText: 'Move to Trash' }).click();
+  await items.filter({ hasText: `Move to ${binName}` }).click();
   await expect(page.getByRole('dialog')).toContainText('1 folder with 1 file');
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -193,7 +195,7 @@ test('protected folders say why they stay', async ({ rig, page }) => {
   await rig.open();
   await rig.nav('Storage Universe');
   await row(page, 'Family').click();
-  await expect(act(page, 'Move to Trash')).toBeDisabled();
+  await expect(act(page, `Move to ${binName}`)).toBeDisabled();
   await expect(act(page, 'Add to review')).toBeDisabled();
   await expect(inspector(page)).toContainText('Protected from cleanup. In a folder you protected');
   await page.keyboard.press('Delete');

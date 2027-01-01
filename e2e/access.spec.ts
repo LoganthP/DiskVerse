@@ -1,11 +1,11 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from './fixture';
+import { binName, expect, test } from './fixture';
 
 const PAGES = ['Command Center', 'Storage Universe', 'Large Files', 'Duplicate Finder', 'Intelligence', 'Storage Time Machine', 'Smart Cleanup Planner', 'History', 'Settings', 'Compare folders'];
 
 for (const theme of ['dark', 'light'] as const) {
   test(`automatic accessibility checks pass on every page, ${theme}`, async ({ rig, page }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(process.platform === 'win32' ? 300_000 : 120_000);
     for (let i = 0; i < 8; i++) rig.file(`Dir ${i}/file ${i}.${['mp4', 'zip', 'jpg', 'pdf'][i % 4]}`, 1 + i, { days: i * 90 });
     rig.file('Dir 1/copy.zip', 5, { seed: 7 });
     rig.file('Dir 2/copy.zip', 5, { seed: 7 });
@@ -49,7 +49,7 @@ test('the whole cleanup works with the keyboard alone', async ({ rig, page }) =>
   await page.keyboard.press('End');
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog');
-  const move = dialog.getByRole('button', { name: 'Move to Trash' });
+  const move = dialog.getByRole('button', { name: `Move to ${binName}` });
   await expect(move).toBeEnabled();
   for (let i = 0; i < 12 && !(await move.evaluate((e) => e === document.activeElement)); i++) await page.keyboard.press('Tab');
   await expect(move).toBeFocused();

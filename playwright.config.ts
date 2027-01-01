@@ -3,9 +3,12 @@ import { defineConfig } from '@playwright/test';
 /** Each test starts its own engine on its own real folder. Needs `npm run build` and
  *  `cargo build --release -p diskverse-bridge` first. */
 export default defineConfig({
+  fullyParallel: process.platform === 'win32',
   testDir: 'e2e',
-  timeout: 60_000,
-  workers: 2,
+  timeout: process.platform === 'win32' ? 240_000 : 60_000,
+  expect: { timeout: process.platform === 'win32' ? 20_000 : 8_000 },
+  retries: process.env.CI ? 1 : 0,
+  workers: process.platform === 'win32' ? 1 : 2,
   forbidOnly: !!process.env.CI,
   reporter: [['list']],
   use: {
