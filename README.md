@@ -26,10 +26,6 @@
 <img src="https://img.shields.io/badge/Linux-from_source-FCC624?style=for-the-badge&logo=linux&logoColor=black" alt="Linux from source"/>
 <img src="https://img.shields.io/badge/macOS-untested-555555?style=for-the-badge&logo=apple&logoColor=white" alt="macOS untested"/>
 
-[![CI](https://github.com/LoganthP/DiskVerse/actions/workflows/ci.yml/badge.svg)](https://github.com/LoganthP/DiskVerse/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/LoganthP/DiskVerse?color=ff9f55&label=release)](https://github.com/LoganthP/DiskVerse/releases)
-[![License: MIT](https://img.shields.io/badge/license-MIT-22c3a6)](LICENSE)
-
 [**🌐 Website**](https://loganthp.github.io/DiskVerse/) &nbsp;·&nbsp;
 [**📦 Install**](#-install) &nbsp;·&nbsp;
 [**✨ Features**](#-features) &nbsp;·&nbsp;
