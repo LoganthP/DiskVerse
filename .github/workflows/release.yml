@@ -6,6 +6,7 @@
 # Signed in-app updates are optional: vars.UPDATE_PUBKEY + secrets.TAURI_SIGNING_PRIVATE_KEY(_PASSWORD).
 name: Release
 on:
+  workflow_dispatch:
   push:
     tags: ['v*']
 permissions:
@@ -13,6 +14,7 @@ permissions:
 
 jobs:
   windows:
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -83,13 +85,21 @@ jobs:
           cat SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Upload as a draft, compare what arrived, then publish
         run: |
+          tag="v$(node scripts/check-version.mjs)"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            git push origin "$GITHUB_SHA:refs/tags/$tag"
+          fi
+          if [[ "$(gh release view "$tag" --json isDraft -q .isDraft 2>/dev/null)" == false ]]; then
+            echo "Release already published" >&2
+            exit 1
+          fi
           node scripts/release-notes.mjs > notes.md
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "DiskVerse $GITHUB_REF_NAME" --notes-file notes.md
-          gh release upload "$GITHUB_REF_NAME" files/* --clobber
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --draft --verify-tag --title "DiskVerse $tag" --notes-file notes.md
+          gh release upload "$tag" files/* --clobber
           mkdir check && cd check
-          gh release download "$GITHUB_REF_NAME"
+          gh release download "$tag"
           sha256sum -c SHA256SUMS.txt
-          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+          gh release edit "$tag" --draft=false --latest
 
   # GitHub Pages accepts deployments from main only, not from a tag, so the website workflow is started there.
   website:
