@@ -1,10 +1,10 @@
 import { Download, FolderClock, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { List } from '../components/List';
+import { Line, List } from '../components/List';
 import { Banner, Button, CategoryBar, Empty, Failed, Modal, Page, Presence, Segmented, Side, Skeleton, Stat } from '../components/ui';
 import { bytes, count, dateTime, delta, duration, isWhole, plural, rootName, scanName, sizeOf } from '../lib/format';
 import { useLoad, useSticky } from '../lib/hooks';
-import { attempt, connected, finished, go, selectSnapshot, showInUniverse, toast, useMetric, useStore } from '../lib/store';
+import { asScanned, attempt, connected, finished, go, selectSnapshot, showInUniverse, toast, useMetric, useStore } from '../lib/store';
 import { call, isDesktop, pickSave } from '../lib/transport';
 import type { Snapshot } from '../lib/types';
 import { NoScan, SavePath } from './common';
@@ -17,7 +17,8 @@ const ISSUE: Record<string, string> = {
 };
 
 export function History() {
-  const { snapshots, current } = useStore();
+  const { snapshots: all, current } = useStore();
+  const snapshots = useMemo(() => all.map(asScanned), [all]);
   const [tab, setTab] = useState<'scans' | 'cleanups'>('scans');
   const [open, setOpen] = useState<number | null>(current ?? snapshots[0]?.id ?? null);
   useEffect(() => { if (!snapshots.some((s) => s.id === open)) setOpen(snapshots[0]?.id ?? null); }, [snapshots, open]);
@@ -39,11 +40,11 @@ export function History() {
           <section className="glass flex max-h-full min-w-0 flex-1 flex-col self-start p-2" data-testid="scan-list">
             <div className="flex gap-3 px-3 py-1.5 text-dim"><span className="min-w-0 flex-1">Place</span><span className="w-[148px]">When</span><span className="hidden w-[104px] min-[1240px]:block">Result</span><span className="hidden w-[74px] text-right min-[1160px]:block">Files</span><span className="hidden w-[70px] text-right min-[1240px]:block">Folders</span><span className="w-[74px] text-right">On disk</span><span className="w-[82px] text-right">Change</span><span className="hidden w-[64px] text-right min-[1240px]:block">Took</span></div>
             <List fit items={list} height={46} label="Scans" render={(s) => (
-              <div role="option" tabIndex={0} aria-selected={at?.id === s.id} className="row h-[45px] cursor-default gap-3 px-3" onClick={() => setOpen(s.id)} onKeyDown={(e) => e.key === 'Enter' && setOpen(s.id)}>
+              <Line tabIndex={0} aria-selected={at?.id === s.id} className="row h-[45px] cursor-default gap-3 px-3" onClick={() => setOpen(s.id)} onKeyDown={(e) => e.key === 'Enter' && setOpen(s.id)}>
                 <span className="min-w-0 flex-1"><span className="block truncate font-medium">{scanName(s)}</span><span className="block truncate text-[12px] text-dim" title={s.root}>{isWhole(s) ? 'Whole drive' : 'Folder'}{s.status !== 'complete' && `, ${STATUS[s.status].toLowerCase()}`}, {s.root}{s.volume && `, ${s.volume.fs}`}{connected(s, volumes) === false && ', not connected'}</span></span>
                 <span className="num w-[148px]">{dateTime(s.started)}</span><span className="hidden w-[104px] text-soft min-[1240px]:block">{STATUS[s.status]}</span>
                 {finished(s) ? <><span className="num hidden w-[74px] text-right text-soft min-[1160px]:block">{count(s.files)}</span><span className="num hidden w-[70px] text-right text-soft min-[1240px]:block">{count(s.dirs)}</span><span className="num w-[74px] text-right font-medium">{bytes(s.allocated)}</span><span className="num w-[82px] text-right text-soft" title="Compared with the scan of the same place before it">{change(s)}</span><span className="num hidden w-[64px] text-right text-soft min-[1240px]:block">{duration(s.durationMs)}</span></> : <span className="min-w-0 flex-1 truncate text-right text-dim" title={s.error ?? ''}>{s.error}</span>}
-              </div>
+              </Line>
             )} />
           </section>
           {at && <Detail key={at.id} s={at} />}
@@ -55,6 +56,7 @@ export function History() {
 
 function Detail({ s }: { s: Snapshot }) {
   const metric = useMetric();
+  const trash = useStore((x) => x.boot?.trash ?? 'Trash');
   const snapshots = useStore((x) => x.snapshots);
   const prev = snapshots.find((x) => finished(x) && x.lineage === s.lineage && x.id < s.id);
   const [ask, setAsk] = useState<null | 'delete' | 'export'>(null);
@@ -74,7 +76,7 @@ function Detail({ s }: { s: Snapshot }) {
         {!finished(s) ? <Banner tone="warn">{s.error ?? STATUS[s.status]}. No contents were saved.</Banner> : (
           <>
             <div className="grid grid-cols-2 gap-3"><Stat label="On disk" value={bytes(s.allocated)} /><Stat label="File sizes" value={bytes(s.logical)} /><Stat label="Files" value={count(s.files)} /><Stat label="Folders" value={count(s.dirs)} /></div>
-            <p className="text-soft">{plural(s.links, 'link')} listed but not followed.{s.hardlinkShared > 0 && ` ${bytes(s.hardlinkShared)} is counted more than once because several names share the same data.`}{s.duplicates && ` ${plural(s.duplicates.groups, 'duplicate group')} verified.`}</p>
+            <p className="text-soft">{plural(s.links, 'link')} listed but not followed.{s.hardlinkShared > 0 && ` ${bytes(s.hardlinkShared)} is counted more than once because several names share the same data.`}{s.duplicates && ` ${plural(s.duplicates.groups, 'duplicate group')} verified.`}{s.stale > 0 && ` ${plural(s.stale, 'file')} moved to the ${trash} since; this page shows the scan as it was.`}</p>
             <div className="grid grid-cols-2 gap-1.5">
               <Button onClick={async () => { await selectSnapshot(s.id); showInUniverse([], true); }}>Explore</Button>
               <Button icon={<FolderClock size={14} />} disabled={!prev} onClick={async () => { await selectSnapshot(s.id); useStore.setState({ diffPair: [prev!.id, s.id] }); go('timemachine'); }}>Compare</Button>
@@ -101,7 +103,7 @@ function Detail({ s }: { s: Snapshot }) {
         {kind && (
           <Modal title={ISSUE[kind] ?? kind} width={700} onClose={() => setKind(null)}>
             {issues.error ? <Failed message={issues.error} /> : !issues.data ? <Skeleton className="h-[300px]" /> : !issues.data.length ? <Empty title="None" /> : (
-              <><div className="flex h-[380px]"><List items={issues.data} height={42} label="Locations" render={(i) => <div className="px-1 py-1"><div className="selectable truncate" title={i.path}>{i.path}</div><div className="truncate text-dim">{i.message}</div></div>} /></div>
+              <><div className="flex h-[380px]"><List plain items={issues.data} height={42} label="Locations" render={(i) => <div className="px-1 py-1"><div className="selectable truncate" title={i.path}>{i.path}</div><div className="truncate text-dim">{i.message}</div></div>} /></div>
                 {s.issueCounts[kind] > issues.data.length && <p className="pt-2 text-dim">First {count(issues.data.length)} of {count(s.issueCounts[kind])}</p>}</>
             )}
           </Modal>

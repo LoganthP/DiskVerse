@@ -16,8 +16,47 @@ pub enum Level {
     Protected,
 }
 
+const PROGRAM: &[&str] = &["exe", "dll", "sys", "drv", "ocx", "so", "dylib", "msi", "asar"];
+
+pub fn is_program(name: &str) -> bool {
+    PROGRAM.iter().any(|x| classify::extension(name).eq_ignore_ascii_case(x))
+}
+
+/// Folders the system and programs expect to find in every account.
+const ACCOUNT: &[&str] = &[
+    "Desktop",
+    "Documents",
+    "Downloads",
+    "Pictures",
+    "Music",
+    "Videos",
+    "Movies",
+    "Public",
+    "Templates",
+    "AppData",
+    "AppData/Local",
+    "AppData/LocalLow",
+    "AppData/Roaming",
+    "Library",
+    "Saved Games",
+    "Favorites",
+    "Contacts",
+    "Links",
+    "Searches",
+    "3D Objects",
+    "Applications",
+    ".config",
+    ".local",
+    ".local/share",
+    ".cache",
+    ".ssh",
+];
+
 #[derive(Debug, Clone)]
 pub struct Policy {
+    /// The folder that holds all accounts, and this one.
+    accounts: Vec<PathBuf>,
+    homes: Vec<PathBuf>,
     protected: Vec<(PathBuf, String)>,
     caution: Vec<(PathBuf, &'static str)>,
 }
@@ -56,7 +95,45 @@ impl Policy {
         for p in &settings.protected_paths {
             protected.push((p.into(), "In a folder you protected".into()));
         }
-        Policy { protected, caution }
+        let homes: Vec<PathBuf> = ["USERPROFILE", "HOME"].iter().filter_map(|k| env(k)).collect();
+        let mut accounts: Vec<PathBuf> =
+            homes.iter().filter_map(|h| h.parent()).filter(|p| p.parent().is_some()).map(Path::to_path_buf).collect();
+        if cfg!(unix) {
+            accounts.extend(["/home".into(), "/Users".into()]);
+        }
+        Policy { accounts, homes, protected, caution }
+    }
+
+    /// The same decision for a folder that would move with everything inside it.
+    pub fn assess_folder(&self, path: &Path, attrs: u32) -> (Level, Option<String>) {
+        let deny = |s: String| (Level::Protected, Some(s));
+        let same = |a: &Path, b: &Path| util::is_within(a, b) && util::is_within(b, a);
+        if path.parent().is_none() {
+            return deny("A whole drive cannot be moved".into());
+        }
+        if self.accounts.iter().chain(&self.homes).any(|a| util::is_within(a, path)) {
+            return deny("Holds the accounts of this computer".into());
+        }
+        if path.parent().is_some_and(|p| self.accounts.iter().any(|a| same(p, a))) {
+            return deny("The home folder of an account".into());
+        }
+        let personal = |n: &str| self.homes.iter().any(|h| same(path, &n.split('/').fold(h.clone(), |p, s| p.join(s))));
+        let cloud =
+            path.parent().and_then(|p| p.file_name()).is_some_and(|n| n.to_string_lossy().starts_with("OneDrive"))
+                && path.file_name().is_some_and(|n| ACCOUNT[..6].iter().any(|a| n.eq_ignore_ascii_case(a)));
+        if cloud || ACCOUNT.iter().any(|n| personal(n)) {
+            return deny("The system expects this folder. Choose what is inside it instead".into());
+        }
+        if let Some((p, _)) = self.protected.iter().find(|(p, _)| util::is_within(p, path) && !util::is_within(path, p))
+        {
+            return deny(format!("Contains a protected place: {}", p.display()));
+        }
+        let (level, why) = self.assess(path, attrs & !attr::SYSTEM);
+        // Shell folders with their own icon carry the mark too, so the name decides here.
+        if level != Level::Protected && attrs & attr::SYSTEM != 0 && attrs & attr::HIDDEN != 0 {
+            return deny("Marked as a system folder by the operating system".into());
+        }
+        (level, why)
     }
 
     pub fn assess(&self, path: &Path, attrs: u32) -> (Level, Option<String>) {
@@ -103,7 +180,7 @@ impl Policy {
             return (Caution, Some("Part of an application".into()));
         }
         let ext = classify::extension(name).to_ascii_lowercase();
-        if matches!(ext.as_str(), "exe" | "dll" | "sys" | "drv" | "ocx" | "so" | "dylib" | "msi" | "asar") {
+        if PROGRAM.contains(&ext.as_str()) {
             return (Caution, Some("Application file: something installed may need it".into()));
         }
         (Normal, None)
@@ -125,6 +202,23 @@ mod tests {
             assert_eq!(p.assess(Path::new(f), 0).0, Level::Protected, "{f}");
         }
         assert_eq!(p.assess(Path::new("/data/keeper/a.txt"), 0).0, Level::Normal);
+    }
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn folders_the_system_expects_stay() {
+        let mut p = policy();
+        p.accounts = vec!["/home".into()];
+        p.homes = vec!["/home/ann".into()];
+        let level = |f: &str| p.assess_folder(Path::new(f), 0).0;
+        for f in ["/", "/home", "/home/ann", "/home/bob", "/home/ann/Downloads", "/home/ann/.config", "/data", "/opt/x"]
+        {
+            assert_eq!(level(f), Level::Protected, "{f}");
+        }
+        for f in ["/home/ann/Downloads/old", "/home/ann/projects", "/data/other", "/mnt/Downloads"] {
+            assert_eq!(level(f), Level::Normal, "{f}");
+        }
+        assert_eq!(level("/home/ann/OneDrive - Uni/Documents"), Level::Protected);
+        assert_eq!(p.assess_folder(Path::new("/data/other"), attr::LINK).0, Level::Protected);
     }
     #[test]
     fn attributes_and_types() {

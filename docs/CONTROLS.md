@@ -1,4 +1,4 @@
-# Control matrix, 1.2.0
+# Control matrix, 1.3.0
 
 "Test" names the kind of test that really uses the control. "Audit" means only that a test found a name and a handler on it.
 Buttons are disabled while their action runs or cannot work. Errors appear as a message.
@@ -16,8 +16,18 @@ Buttons are disabled while their action runs or cannot work. Errors appear as a 
 | Preview, Space, double click on a file | `preview` | Placeholder | Reason shown; disabled when the drive is away | e2e; native on Linux |
 | Open, Show | `open`, `reveal` | | Refused for programs, missing files, other drives | Refusals in engine; opening a window is not tested |
 | Show them in the file manager | `revealAll` | | More than five folders refused | Presence e2e; result not tested |
-| Clean up, Add to review | `queueAdd` | | Protected files refused with a reason | e2e |
-| Review, Move, Check the rest again | `cleanupPrepare`, `cleanupExecute` | Progress; a second click does nothing | Reason for each file | engine, e2e |
+| Explore, Copy path (inspector) | store only | | Explore disabled when open | e2e |
+| Add to review (inspector, menus, selection, Delete key) | `queueAdd` | A second click adds nothing | Protected items say why; disabled when away | e2e |
+| Already added | store only | | | e2e |
+| Skip | `exclude` | | Message | audit |
+| Move to Recycle Bin (inspector, menus, selection, planner) | `cleanupPrepare`, `cleanupExecute` | "Checking on disk", can be closed | Reason for each item; nothing moves without a bin | engine, e2e (Linux Trash) |
+| Keep it, Keep everything, Close, Escape | `cleanupCancel` | | Nothing moves | e2e |
+| Use current version | `queueReview` | | Message | engine, e2e |
+| Check the rest again, Open review | `cleanupPrepare` | | | e2e |
+| Remove from review, Clear list, Undo | `queueRemove`, `queueAdd` | | Message | Remove, Undo e2e; Clear list audit |
+| Selection bar: totals, Copy paths | `measure` | | | e2e |
+| Selection bar: Compare, Clear selection, Show in the file manager | store, `revealAll` | | Compare needs exactly two | Compare e2e; others audit |
+| Context menu by right click, menu key, Shift+F10, arrows, Home, End, Escape | as above | | Disabled entries say why | e2e |
 | Scan, Scan again, F5 | `scanStart` | Activity bar | Message | Scan e2e; Scan again and F5 audit |
 | Pause, Cancel | `scanPause`, `scanCancel` | | | engine |
 | Scan shown | `exists` | Last choice wins | | unit, e2e |

@@ -17,7 +17,7 @@ use crate::{
     safety::{Level, Policy},
     scanner::{self, Control, HotFolder},
     settings::Settings,
-    timemachine, util, Error, Result,
+    timemachine, util, view, Error, Result,
 };
 use parking_lot::{Mutex, RwLock};
 use rusqlite::{params, OptionalExtension, Row};
@@ -46,6 +46,8 @@ pub struct Engine {
     dup: Mutex<DupJob>,
     plans: Mutex<HashMap<String, cleanup::Plan>>,
     cleaning: Mutex<()>,
+    /// The checks of the newest cleanup plan. A newer plan or closing the dialog stops them.
+    checking: Mutex<Arc<Control>>,
     channels: Mutex<HashMap<String, Arc<AtomicU64>>>,
     monitors: Monitors,
     tokens: AtomicU64,
@@ -121,6 +123,30 @@ pub struct SnapshotInfo {
     pub duplicates: Option<duplicates::Stats>,
     #[serde(skip)]
     hash: Option<Hash>,
+    /// The tree without what a cleanup moved since. Equal to `hash` until then.
+    #[serde(skip)]
+    view: Option<Hash>,
+    /// What the scan itself measured. The fields above leave out what was moved since.
+    pub scanned: Scanned,
+}
+
+impl SnapshotInfo {
+    /// With the totals of the scan itself, for comparing scans.
+    fn into_scanned(mut self) -> Self {
+        let s = self.scanned.clone();
+        (self.logical, self.allocated, self.files, self.dirs, self.cats) =
+            (s.logical, s.allocated, s.files, s.dirs, s.cats);
+        self
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Scanned {
+    pub logical: u64,
+    pub allocated: u64,
+    pub files: u64,
+    pub dirs: u64,
+    pub cats: Vec<CatStat>,
 }
 
 /// A largest-folder row as persisted with the snapshot.
@@ -135,12 +161,16 @@ pub struct Item2 {
 
 const COLS: &str = "id,lineage,root,volume,status,started,finished,duration_ms,logical,allocated,hardlink_shared,files,
     dirs,links,unread,os_used,cats,largest,issue_counts,stale,error,root_hash,
-    (SELECT stats FROM dup_runs d WHERE d.snapshot_id=snapshots.id AND d.status='done' ORDER BY d.id DESC LIMIT 1)";
+    (SELECT stats FROM dup_runs d WHERE d.snapshot_id=snapshots.id AND d.status='done' ORDER BY d.id DESC LIMIT 1),
+    view_hash,view";
 
 fn snapshot_row(r: &Row) -> rusqlite::Result<SnapshotInfo> {
     let s = |i: usize| r.get::<_, String>(i);
     let largest: Value = serde_json::from_str(&s(17)?).unwrap_or_default();
-    Ok(SnapshotInfo {
+    let cats: Vec<CatStat> = serde_json::from_str(&s(16)?).unwrap_or_default();
+    let scanned =
+        Scanned { logical: r.get(8)?, allocated: r.get(9)?, files: r.get(11)?, dirs: r.get(12)?, cats: cats.clone() };
+    let mut i = SnapshotInfo {
         id: r.get(0)?,
         lineage: r.get(1)?,
         root: r.get(2)?,
@@ -157,7 +187,7 @@ fn snapshot_row(r: &Row) -> rusqlite::Result<SnapshotInfo> {
         links: r.get(13)?,
         unread: r.get(14)?,
         os_used: r.get(15)?,
-        cats: serde_json::from_str(&s(16)?).unwrap_or_default(),
+        cats,
         largest: serde_json::from_value(largest["top"].clone()).unwrap_or_default(),
         hot: serde_json::from_value(largest["hot"].clone()).unwrap_or_default(),
         issue_counts: serde_json::from_str(&s(18)?).unwrap_or_default(),
@@ -165,7 +195,28 @@ fn snapshot_row(r: &Row) -> rusqlite::Result<SnapshotInfo> {
         error: r.get(20)?,
         hash: r.get(21)?,
         duplicates: r.get::<_, Option<String>>(22)?.and_then(|x| serde_json::from_str(&x).ok()),
-    })
+        view: r.get::<_, Option<Hash>>(23)?.or(r.get(21)?),
+        scanned,
+    };
+    if let Some(t) = r.get::<_, Option<String>>(24)?.and_then(|x| serde_json::from_str::<view::Totals>(&x).ok()) {
+        (i.logical, i.allocated, i.files, i.dirs) = (t.logical, t.allocated, t.files, t.dirs);
+        (i.cats, i.hardlink_shared) = (t.cats.to_vec(), t.hardlink_shared);
+        (i.largest, i.hot) = (t.top, t.hot);
+    }
+    Ok(i)
+}
+
+/// The largest folders directly below the root.
+pub fn top_folders(block: &DirBlock) -> Vec<Item2> {
+    let mut top: Vec<&Entry> = block.entries.iter().filter(|e| e.dir.is_some()).collect();
+    top.sort_by_key(|e| std::cmp::Reverse(e.allocated));
+    let row = |e: &Entry| Item2 {
+        name: e.name.clone(),
+        logical: e.logical,
+        allocated: e.allocated,
+        files: e.dir.as_ref().map_or(0, |d| d.files),
+    };
+    top.into_iter().take(12).map(row).collect()
 }
 
 fn to_json<T: Serialize>(v: T) -> Result<Value> {
@@ -218,6 +269,7 @@ impl Engine {
             dup: Mutex::default(),
             plans: Mutex::default(),
             cleaning: Mutex::default(),
+            checking: Mutex::default(),
             channels: Mutex::default(),
             monitors: Monitors::default(),
             tokens: AtomicU64::new(util::now_ms() as u64),
@@ -230,6 +282,8 @@ impl Engine {
         if interrupted > 0 {
             engine.db.collect_garbage()?;
         }
+        // A cleanup that was cut off still moved some items.
+        view::apply(&engine.db, &engine.cache)?;
         engine.monitors.start_all(&engine.db, data_dir)?;
         let weak = Arc::downgrade(&engine);
         thread::Builder::new().name("dv-reconcile".into()).spawn(move || loop {
@@ -334,15 +388,24 @@ impl Engine {
     }
 
     fn snap_of(&self, i: &SnapshotInfo) -> Result<Snap<'_>> {
-        let hash = i.hash.ok_or_else(|| Error::Invalid("That scan did not finish, so it has no contents.".into()))?;
+        self.tree_of(i, i.view, i.logical, i.allocated)
+    }
+
+    /// The scan exactly as it was recorded, for comparing scans with each other.
+    fn recorded(&self, i: &SnapshotInfo) -> Result<Snap<'_>> {
+        self.tree_of(i, i.hash, i.scanned.logical, i.scanned.allocated)
+    }
+
+    fn tree_of(&self, i: &SnapshotInfo, hash: Option<Hash>, logical: u64, allocated: u64) -> Result<Snap<'_>> {
+        let hash = hash.ok_or_else(|| Error::Invalid("That scan did not finish, so it has no contents.".into()))?;
         Ok(Snap {
             db: &self.db,
             cache: &self.cache,
             id: i.id,
             root: i.root.clone(),
             hash,
-            logical: i.logical,
-            allocated: i.allocated,
+            logical,
+            allocated,
             finished: i.finished.unwrap_or(i.started),
         })
     }
@@ -508,18 +571,7 @@ impl Engine {
         }
         let hash = o.root.hash.expect("checked by root_lost");
         let block = Db::load_block(&*self.db.read()?, &hash)?;
-        let mut top: Vec<&Entry> = block.entries.iter().filter(|e| e.dir.is_some()).collect();
-        top.sort_by_key(|e| std::cmp::Reverse(e.allocated));
-        let top: Vec<Item2> = top
-            .into_iter()
-            .take(12)
-            .map(|e| Item2 {
-                name: e.name.clone(),
-                logical: e.logical,
-                allocated: e.allocated,
-                files: e.dir.as_ref().map_or(0, |d| d.files),
-            })
-            .collect();
+        let top = top_folders(&block);
         let status = if o.root.unread == 0 { "complete" } else { "partial" };
         // One transaction: a snapshot is either fully recorded or not at all.
         let mut c = self.db.write();
@@ -554,6 +606,8 @@ impl Engine {
         tx.commit()?;
         drop(c);
         index::trim(&self.db)?;
+        // Items moved while this scan was running may still be in it.
+        view::apply(&self.db, &self.cache)?;
         self.forget();
         Ok(status)
     }
@@ -626,7 +680,7 @@ impl Engine {
     /// Answers a request, remembering expensive results and measuring how long it took.
     pub fn handle(&self, req: Request) -> Result<Value> {
         let (name, start) = (req.name(), std::time::Instant::now());
-        let read_only = req.read_only();
+        let (read_only, review_only) = (req.read_only(), req.review_only());
         let key = req.cacheable().then(|| serde_json::to_string(&req).unwrap_or_default());
         let mut epoch = 0;
         if let Some(k) = &key {
@@ -637,7 +691,11 @@ impl Engine {
             }
         }
         let r = self.answer(req);
-        if !read_only {
+        if review_only {
+            let mut a = self.answers.lock();
+            a.epoch += 1;
+            a.kept.retain(|(k, _)| !k.contains("\"cmd\":\"planner\""));
+        } else if !read_only {
             self.forget();
         }
         if let (Some(k), Ok(v)) = (key, &r) {
@@ -711,7 +769,7 @@ impl Engine {
             }
             Request::SnapshotExport { id, target } => {
                 let i = self.info(id)?;
-                let rows = export::write(&self.snap_of(&i)?, &to_json(&i)?, Path::new(&target))?;
+                let rows = export::write(&self.recorded(&i)?, &to_json(i.clone().into_scanned())?, Path::new(&target))?;
                 to_json(json!({ "rows": rows }))
             }
             Request::Issues { id, kind } => {
@@ -857,12 +915,14 @@ impl Engine {
             Request::Insights { snapshot } => {
                 let i = self.info(snapshot)?;
                 let snap = self.snap_of(&i)?;
+                let recorded = self.recorded(&i)?;
                 let prev = self.previous(&i)?;
-                let prev = prev.as_ref().map(|p| self.snap_of(p)).transpose()?;
+                let prev = prev.as_ref().map(|p| self.recorded(p)).transpose()?;
                 let groups = self.groups(&i)?;
                 let managed = managed::find(&snap, 100 << 20)?;
                 to_json(insights::build(&insights::Input {
                     snap: &snap,
+                    recorded: &recorded,
                     previous: prev.as_ref(),
                     groups: groups.as_ref().map(|g| &g.1[..]),
                     hot: &i.hot,
@@ -929,7 +989,7 @@ impl Engine {
                 )?;
                 let prev = self.previous(&i)?;
                 let growth = match &prev {
-                    Some(p) => Some((p.clone(), timemachine::diff(&self.snap_of(p)?, &snap, &|| true)?)),
+                    Some(p) => Some((p.clone(), timemachine::diff(&self.recorded(p)?, &self.recorded(&i)?, &|| true)?)),
                     None => None,
                 };
                 let files = index::query(&snap, &[], &Default::default(), SortKey::Size, true, Metric::Allocated, 100)?;
@@ -964,17 +1024,18 @@ impl Engine {
             }
             Request::Diff { before, after } => {
                 let (a, b) = self.pair(before, after)?;
-                let d = timemachine::diff(&self.snap_of(&a)?, &self.snap_of(&b)?, &|| true)?;
-                let downloads = insights::find_downloads(&self.snap_of(&b)?)?;
+                let d = timemachine::diff(&self.recorded(&a)?, &self.recorded(&b)?, &|| true)?;
+                let downloads = insights::find_downloads(&self.recorded(&b)?)?;
                 let size = |s: &SnapshotInfo, p: &[String]| {
-                    self.snap_of(s).and_then(|s| s.entry(p)).ok().flatten().map_or(0, |e| e.allocated)
+                    self.recorded(s).and_then(|s| s.entry(p)).ok().flatten().map_or(0, |e| e.allocated)
                 };
                 let dl = downloads.map(|p| json!({ "path": p, "before": size(&a, &p), "after": size(&b, &p) }));
+                let (a, b) = (a.into_scanned(), b.into_scanned());
                 to_json(json!({ "before": a, "after": b, "diff": d, "downloads": dl }))
             }
             Request::DiffLevel { before, after, path } => {
                 let (a, b) = self.pair(before, after)?;
-                to_json(timemachine::level(&self.snap_of(&a)?, &self.snap_of(&b)?, &path)?)
+                to_json(timemachine::level(&self.recorded(&a)?, &self.recorded(&b)?, &path)?)
             }
 
             Request::Planner { snapshot } => {
@@ -1016,16 +1077,41 @@ impl Engine {
                 let snap = self.snap(snapshot)?;
                 snap.entry(&path)?;
                 let st = platform::stat(&util::join(&snap.root, &path))?;
-                if !st.is_file {
-                    return Err(Error::Refused("This is no longer a regular file.".into()));
+                let was_dir = snap.entry(&path)?.is_some_and(|e| e.dir.is_some());
+                if was_dir != st.is_dir || was_dir == st.is_file {
+                    return Err(Error::Refused("This is no longer what was scanned. Scan again.".into()));
+                }
+                // The choice is stored with the item, so it has to be in review.
+                self.queue_add(snapshot, std::slice::from_ref(&path), "manual")?;
+                let rel = path.join("/");
+                if was_dir {
+                    let ctl = self.new_check();
+                    let c = cleanup::review_folder(&util::join(&snap.root, &path), &ctl)?;
+                    self.db.write().execute(
+                        "UPDATE cleanup_queue SET logical=?3,allocated=?4,modified=?5,file_id=?6,files=?7,dirs=?8,digest=?9
+                         WHERE snapshot_id=?1 AND path=?2",
+                        params![
+                            snapshot,
+                            rel,
+                            c.logical,
+                            c.allocated,
+                            st.modified,
+                            st.file_id as i64,
+                            c.files,
+                            c.dirs,
+                            &c.digest.bytes()[..]
+                        ],
+                    )?;
+                    return Ok(Value::Null);
                 }
                 self.db.write().execute(
                     "UPDATE cleanup_queue SET logical=?3,allocated=?4,modified=?5,file_id=?6 WHERE snapshot_id=?1 AND path=?2",
-                    params![snapshot, path.join("/"), st.logical, st.allocated, st.modified, st.file_id as i64],
+                    params![snapshot, rel, st.logical, st.allocated, st.modified, st.file_id as i64],
                 )?;
                 Ok(Value::Null)
             }
             Request::Queue { snapshot } => self.queue(snapshot),
+            Request::Measure { snapshot, paths } => to_json(cleanup::measure(&self.snap(snapshot)?, &paths)?),
             Request::CleanupPrepare { snapshot, paths } => {
                 let i = self.info(snapshot)?;
                 self.attached(&i)?;
@@ -1033,13 +1119,25 @@ impl Engine {
                 let n = self.tokens.fetch_add(1, SeqCst);
                 let token =
                     util::hex(&blake3::hash(format!("{n}:{}:{snapshot}", util::now_ms()).as_bytes()).as_bytes()[..16]);
-                let plan =
-                    cleanup::prepare(&self.db, &snap, &paths, &self.policy(), &*self.probe.read(), token.clone())?;
+                let ctl = self.new_check();
+                let plan = cleanup::prepare(
+                    &self.db,
+                    &snap,
+                    &paths,
+                    &self.policy(),
+                    &*self.probe.read(),
+                    token.clone(),
+                    &ctl,
+                )?;
                 let mut plans = self.plans.lock();
                 plans.retain(|_, p| !p.expired());
                 let v = to_json(&plan)?;
                 plans.insert(token, plan);
                 Ok(v)
+            }
+            Request::CleanupCancel => {
+                self.checking.lock().cancel();
+                Ok(Value::Null)
             }
             Request::CleanupExecute { token, acknowledge_caution } => {
                 let _one =
@@ -1048,12 +1146,12 @@ impl Engine {
                     let mut plans = self.plans.lock();
                     let p = plans.get(&token).filter(|p| !p.expired());
                     let p =
-                        p.ok_or_else(|| Error::Refused("This review has expired. Review the files again.".into()))?;
+                        p.ok_or_else(|| Error::Refused("This review has expired. Review the items again.".into()))?;
                     if p.ready == 0 {
-                        return Err(Error::Refused("None of the selected files can be moved.".into()));
+                        return Err(Error::Refused("None of the selected items can be moved.".into()));
                     }
                     if p.caution > 0 && !acknowledge_caution {
-                        return Err(Error::Refused("Confirm the files that need caution first.".into()));
+                        return Err(Error::Refused("Confirm the items that need care first.".into()));
                     }
                     plans.remove(&token).expect("looked up above")
                 };
@@ -1061,11 +1159,26 @@ impl Engine {
                 let rep = cleanup::execute(&self.db, &plan, &self.policy(), |done, total| {
                     self.emit(Event::Cleanup { done, total });
                 })?;
+                // The files are safe in the trash whatever happens here; the view catches up at the next start.
+                if let Err(e) = view::apply(&self.db, &self.cache) {
+                    tracing::warn!(code = e.code(), "the view could not be refreshed after a cleanup");
+                }
                 let size = util::bytes(rep.logical, self.settings().binary());
                 let mut m = if rep.moved == 0 {
                     format!("Nothing was moved to the {}", rep.destination)
                 } else {
-                    format!("Moved {} files ({size}) to the {}", rep.moved, rep.destination)
+                    let s = |n: u64, w: &str| format!("{} {w}{}", util::count(n), if n == 1 { "" } else { "s" });
+                    let what = match rep.folders {
+                        0 => s(rep.files, "file"),
+                        n if n == rep.moved => format!("{} with {}", s(n, "folder"), s(rep.files, "file")),
+                        n => format!(
+                            "{} and {}, {} in all",
+                            s(n, "folder"),
+                            s(rep.moved - n, "file"),
+                            s(rep.files, "file")
+                        ),
+                    };
+                    format!("Moved {what} ({size}) to the {}", rep.destination)
                 };
                 if rep.failed > 0 {
                     m += &format!("; {} could not be moved", rep.failed);
@@ -1274,7 +1387,10 @@ impl Engine {
             (Ok(s), Some(e)) if e.dir.is_some() != s.is_dir => "changed",
             _ => "same",
         };
-        let (level, level_reason) = self.policy().assess(&abs, item.attrs);
+        let policy = self.policy();
+        let (level, level_reason) =
+            if is_dir { policy.assess_folder(&abs, item.attrs) } else { policy.assess(&abs, item.attrs) };
+        let queued = self.queued(snapshot, path)?;
         let when = crate::dates::assess(item.modified, item.created, util::now_ms());
         let names: Vec<String> = managed::names_of(&snap.root).into_iter().chain(path.iter().cloned()).collect();
         let owner = managed::owner(&names).map(|(name, advice)| json!({ "name": name, "advice": advice }));
@@ -1282,7 +1398,7 @@ impl Engine {
             "dates": when, "managed": owner,
             "item": item, "location": abs.to_string_lossy(), "live": live.ok(), "liveState": state,
             "level": level, "levelReason": level_reason,
-            "protected": level == Level::Protected,
+            "protected": level == Level::Protected, "queued": queued,
         });
         if is_dir {
             let block = snap.dir(path)?;
@@ -1336,6 +1452,13 @@ impl Engine {
         Ok(v)
     }
 
+    /// Starts a new round of checks on disk and ends the one before it.
+    fn new_check(&self) -> Arc<Control> {
+        let next = Arc::new(Control::default());
+        std::mem::replace(&mut *self.checking.lock(), next.clone()).cancel();
+        next
+    }
+
     fn queue_add(&self, snapshot: i64, paths: &[Segments], source: &str) -> Result<Value> {
         if !["manual", "planner", "duplicates", "large", "retry"].contains(&source) {
             return Err(Error::Invalid("Unknown source.".into()));
@@ -1346,11 +1469,13 @@ impl Engine {
         let mut rows = Vec::new();
         for p in paths {
             let e = snap.entry(p)?;
-            let Some(e) = e.filter(|e| e.dir.is_none()) else {
-                refused.push(json!({ "path": p, "reason": "Only files can be added, not whole folders." }));
+            let Some(e) = e else {
+                refused.push(json!({ "path": p, "reason": "A whole drive or scan root cannot be moved." }));
                 continue;
             };
-            let (level, why) = policy.assess(&util::join(&snap.root, p), e.attrs);
+            let abs = util::join(&snap.root, p);
+            let (level, why) =
+                if e.dir.is_some() { policy.assess_folder(&abs, e.attrs) } else { policy.assess(&abs, e.attrs) };
             if level == Level::Protected {
                 refused.push(json!({ "path": p, "reason": why }));
                 continue;
@@ -1361,13 +1486,38 @@ impl Engine {
         let tx = c.transaction()?;
         for (p, e) in rows {
             added += tx.execute(
-                "INSERT OR IGNORE INTO cleanup_queue(snapshot_id,path,logical,allocated,modified,file_id,cat,source,added)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-                params![snapshot, p, e.logical, e.allocated, e.modified, e.file_id as i64, e.cat, source, util::now_ms()],
+                "INSERT OR IGNORE INTO cleanup_queue(snapshot_id,path,logical,allocated,modified,file_id,cat,source,added,is_dir,files,dirs)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+                params![
+                    snapshot,
+                    p,
+                    e.logical,
+                    e.allocated,
+                    e.modified,
+                    e.file_id as i64,
+                    e.cat,
+                    source,
+                    util::now_ms(),
+                    e.dir.is_some(),
+                    e.dir.as_ref().map_or(1, |d| d.files),
+                    e.dir.as_ref().map_or(0, |d| d.dirs)
+                ],
             )?;
         }
         tx.commit()?;
         Ok(json!({ "added": added, "refused": refused }))
+    }
+
+    /// How an item stands in review: itself, inside a folder that is, or not at all.
+    fn queued(&self, snapshot: i64, path: &[String]) -> Result<Option<&'static str>> {
+        let c = self.db.read()?;
+        let mut st = c.prepare_cached("SELECT 1 FROM cleanup_queue WHERE snapshot_id=?1 AND path=?2")?;
+        for n in (1..=path.len()).rev() {
+            if st.exists(params![snapshot, path[..n].join("/")])? {
+                return Ok(Some(if n == path.len() { "self" } else { "parent" }));
+            }
+        }
+        Ok(None)
     }
 
     fn queue(&self, snapshot: i64) -> Result<Value> {
@@ -1375,13 +1525,14 @@ impl Engine {
         let policy = self.policy();
         let c = self.db.read()?;
         let mut st = c.prepare(
-            "SELECT path,logical,allocated,modified,cat,source,added FROM cleanup_queue WHERE snapshot_id=?1 ORDER BY allocated DESC, path",
+            "SELECT path,logical,allocated,modified,cat,source,added,is_dir,files,dirs FROM cleanup_queue WHERE snapshot_id=?1 ORDER BY allocated DESC, path",
         )?;
         let v: Vec<Value> = st
             .query_map([snapshot], |r| {
                 let path = duplicates::split(&r.get::<_, String>(0)?);
-                let (level, why) = policy.assess(&util::join(&snap.root, &path), 0);
-                Ok(json!({ "path": path, "logical": r.get::<_, u64>(1)?, "allocated": r.get::<_, u64>(2)?,
+                let (abs, is_dir) = (util::join(&snap.root, &path), r.get::<_, bool>(7)?);
+                let (level, why) = if is_dir { policy.assess_folder(&abs, 0) } else { policy.assess(&abs, 0) };
+                Ok(json!({ "isDir": is_dir, "files": r.get::<_, u64>(8)?, "dirs": r.get::<_, u64>(9)?, "path": path, "logical": r.get::<_, u64>(1)?, "allocated": r.get::<_, u64>(2)?,
                     "modified": r.get::<_, i64>(3)?, "cat": classify::Category::from_u8(r.get(4)?),
                     "source": r.get::<_, String>(5)?, "added": r.get::<_, i64>(6)?, "level": level, "levelReason": why }))
             })?

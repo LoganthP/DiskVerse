@@ -29,8 +29,13 @@ pub struct Insight {
     pub evidence: Vec<Item>,
 }
 
+/// Where Windows keeps recycled files on every drive.
+const BIN: &str = "$Recycle.Bin";
+
 pub struct Input<'a> {
     pub snap: &'a Snap<'a>,
+    /// The scan as recorded, for comparing it with `previous`.
+    pub recorded: &'a Snap<'a>,
     pub previous: Option<&'a Snap<'a>>,
     pub groups: Option<&'a [GroupView]>,
     pub hot: &'a [HotFolder],
@@ -60,7 +65,7 @@ pub fn build(i: &Input) -> Result<Vec<Insight>> {
             id: "topFolder",
             kind: "size",
             title: format!("{} holds {:.0}% of the scanned storage", top.name, pct(n)),
-            detail: format!("{} in {} files.", fmt(n), top.dir.as_ref().map_or(0, |d| d.files)),
+            detail: format!("{} in {}.", fmt(n), files(top.dir.as_ref().map_or(0, |d| d.files))),
             bytes: n,
             share: Some(pct(n)),
             view: "universe",
@@ -108,7 +113,7 @@ pub fn build(i: &Input) -> Result<Vec<Insight>> {
                     },
                     pct(n)
                 ),
-                detail: format!("{} in {} files.", fmt(n), root.cats[c as usize].files),
+                detail: format!("{} in {}.", fmt(n), files(root.cats[c as usize].files)),
                 bytes: n,
                 share: Some(pct(n)),
                 view: "large",
@@ -124,9 +129,9 @@ pub fn build(i: &Input) -> Result<Vec<Insight>> {
             kind: "size",
             title: format!("One folder holds {} directly", fmt(h.own_allocated)),
             detail: format!(
-                "{} contains {} files of its own, not counting subfolders.",
+                "{} contains {} of its own, not counting subfolders.",
                 if h.path.is_empty() { snap.root.clone() } else { h.path.join(" / ") },
-                h.files
+                files(h.files)
             ),
             bytes: h.own_allocated,
             share: Some(util::percent(h.own_allocated, snap.allocated)),
@@ -161,7 +166,7 @@ pub fn build(i: &Input) -> Result<Vec<Insight>> {
             kind: "age",
             title: format!(
                 "{} large {} not been modified for {}",
-                old.matched,
+                util::count(old.matched),
                 if old.matched == 1 { "file has" } else { "files have" },
                 crate::planner::age_text(s.old_file_days as i64)
             ),
@@ -179,7 +184,7 @@ pub fn build(i: &Input) -> Result<Vec<Insight>> {
         out.push(Insight {
             id: "archives",
             kind: "size",
-            title: format!("{} large {} use {}", arch.matched, if arch.matched == 1 { "archive" } else { "archives" }, fmt(n)),
+            title: format!("{} large {} {} {}", util::count(arch.matched), if arch.matched == 1 { "archive" } else { "archives" }, if arch.matched == 1 { "uses" } else { "use" }, fmt(n)),
             detail: "Archives and disk images of 100 MB or more. If the contents are already extracted, one of the two may be redundant.".into(),
             bytes: n,
             share: Some(pct(n)),
@@ -197,9 +202,9 @@ pub fn build(i: &Input) -> Result<Vec<Insight>> {
                 kind: "size",
                 title: format!("Downloads takes up {}", fmt(n)),
                 detail: format!(
-                    "{:.1}% of the scanned data, in {} files.",
+                    "{:.1}% of the scanned data, in {}.",
                     pct(n),
-                    e.dir.as_ref().map_or(0, |d| d.files)
+                    files(e.dir.as_ref().map_or(0, |d| d.files))
                 ),
                 bytes: n,
                 share: Some(pct(n)),
@@ -208,6 +213,21 @@ pub fn build(i: &Input) -> Result<Vec<Insight>> {
                 evidence: snap.largest(&p, metric, 5)?,
             });
         }
+    }
+
+    if let Some(e) = root.entries.iter().find(|e| e.name.eq_ignore_ascii_case(BIN) && e.size(metric) >= 100 << 20) {
+        let n = e.size(metric);
+        out.push(Insight {
+            id: "recycleBin",
+            kind: "size",
+            title: format!("The Recycle Bin of this drive holds {}", fmt(n)),
+            detail: "Emptying it frees that space. What is in it can be restored until then, not afterwards.".into(),
+            bytes: n,
+            share: Some(pct(n)),
+            view: "universe",
+            path: Some(vec![e.name.clone()]),
+            evidence: vec![],
+        });
     }
 
     if let Some(m) =
@@ -235,17 +255,20 @@ pub fn build(i: &Input) -> Result<Vec<Insight>> {
         let extra: usize =
             gs.iter().map(|g| g.files.iter().enumerate().filter(|(i, f)| *i != g.keep && f.removable()).count()).sum();
         if n > 0 {
+            let sets = gs.iter().filter(|g| g.reclaimable > 0).count() as u64;
             out.push(Insight {
                 id: "duplicates",
                 kind: "duplicates",
                 title: format!(
-                    "{extra} confirmed duplicate {} could potentially reclaim {}",
+                    "{} confirmed duplicate {} could potentially reclaim {}",
+                    util::count(extra as u64),
                     if extra == 1 { "file" } else { "files" },
                     fmt(n)
                 ),
                 detail: format!(
-                    "Verified byte for byte in {} groups.",
-                    gs.iter().filter(|g| g.reclaimable > 0).count()
+                    "Verified byte for byte in {} {}.",
+                    util::count(sets),
+                    if sets == 1 { "group" } else { "groups" }
                 ),
                 bytes: n,
                 share: Some(util::percent(n, snap.allocated)),
@@ -257,14 +280,25 @@ pub fn build(i: &Input) -> Result<Vec<Insight>> {
     }
 
     if let Some(prev) = i.previous {
-        let d = timemachine::diff(prev, snap, &|| true)?;
-        if let Some(g) = d.driver.filter(|g| g.after_allocated.saturating_sub(g.before_allocated) >= 50 << 20) {
+        let d = timemachine::diff(prev, i.recorded, &|| true)?;
+        let driver = d.driver.map(|mut g| {
+            // What is inside the bin has invented names; the bin itself is the answer.
+            if let Some(b) = d.growing.iter().find(|b| b.path.len() == 1 && in_bin(&g.path) && in_bin(&b.path)) {
+                g = b.clone();
+            }
+            g
+        });
+        if let Some(g) = driver.filter(|g| g.after_allocated.saturating_sub(g.before_allocated) >= 50 << 20) {
             let n = g.after_allocated - g.before_allocated;
             let days = ((snap.finished - prev.finished) as f64 / util::DAY_MS as f64).max(0.01);
             out.push(Insight {
                 id: "growth",
                 kind: "growth",
-                title: format!("{} grew by {} since the previous scan", short(&g.path), fmt(n)),
+                title: if in_bin(&g.path) {
+                    format!("The Recycle Bin grew by {} since the previous scan", fmt(n))
+                } else {
+                    format!("{} grew by {} since the previous scan", short(&g.path), fmt(n))
+                },
                 detail: if days >= 1.0 {
                     format!(
                         "From {} to {}, about {} per day.",
@@ -287,7 +321,11 @@ pub fn build(i: &Input) -> Result<Vec<Insight>> {
         out.push(Insight {
             id: "unread",
             kind: "limits",
-            title: format!("{} {} could not be read", i.unread, if i.unread == 1 { "location" } else { "locations" }),
+            title: format!(
+                "{} {} could not be read",
+                util::count(i.unread),
+                if i.unread == 1 { "location" } else { "locations" }
+            ),
             detail: "Their size is unknown and missing from every number shown. The scan details list each one.".into(),
             bytes: 0,
             share: None,
@@ -297,6 +335,15 @@ pub fn build(i: &Input) -> Result<Vec<Insight>> {
         });
     }
     Ok(out)
+}
+
+/// `1 file`, `1,715,050 files`
+fn files(n: u64) -> String {
+    format!("{} {}", util::count(n), if n == 1 { "file" } else { "files" })
+}
+
+fn in_bin(p: &[String]) -> bool {
+    p.first().is_some_and(|n| n.eq_ignore_ascii_case(BIN))
 }
 
 /// The end of a long path; the full one travels in `path`.

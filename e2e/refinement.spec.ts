@@ -48,7 +48,7 @@ for (const [width, height] of [[1920, 1080], [1600, 900], [1536, 816], [1366, 76
     }
     // The longest name in the narrowest place: the inspector next to the map and the list.
     await rig.nav('Large Files');
-    await page.getByRole('listbox', { name: 'Files' }).getByText(LONG).click();
+    await page.getByRole('grid', { name: 'Files' }).getByText(LONG).click();
     await expect(page.getByTestId('inspector').getByRole('heading')).toContainText(LONG);
     expect(await flaws(page)).toEqual([]);
     await page.getByTestId('inspector').getByRole('button', { name: 'Copy path' }).isVisible();
@@ -63,9 +63,9 @@ test('each page keeps its own selection', async ({ rig, page }) => {
   await expect(page.getByTestId('inspector').getByRole('heading', { name: 'Music' })).toBeVisible();
   // Large Files starts without details instead of describing the folder from the map.
   await rig.nav('Large Files');
-  await expect(page.getByRole('listbox', { name: 'Files' }).getByRole('option').first()).toContainText('trip.mp4');
+  await expect(page.getByRole('grid', { name: 'Files' }).getByRole('row').first()).toContainText('trip.mp4');
   await expect(page.getByTestId('inspector')).toBeHidden();
-  await page.getByRole('listbox', { name: 'Files' }).getByText('clip.mp4').click();
+  await page.getByRole('grid', { name: 'Files' }).getByText('clip.mp4').click();
   await expect(page.getByTestId('inspector').getByRole('heading', { name: 'clip.mp4' })).toBeVisible();
   // Filtering the file away takes its details with it.
   await page.getByLabel('Category').selectOption('audio');
@@ -150,7 +150,7 @@ test('intelligence charts lead to the files behind them, and reports are written
   await page.getByTestId('type-chart').getByRole('button', { name: /\.flac/ }).click();
   await expect(page.getByRole('heading', { name: 'Large Files' })).toBeVisible();
   await expect(page.getByLabel('Extensions')).toHaveValue('flac');
-  await expect(page.getByRole('listbox', { name: 'Files' }).getByRole('option')).toHaveCount(1);
+  await expect(page.getByRole('grid', { name: 'Files' }).getByRole('row')).toHaveCount(1);
   await rig.nav('Intelligence');
   for (const [kind, head] of [['PDF', '%PDF-'], ['CSV', '\ufeffsection,item']]) {
     await page.getByRole('button', { name: 'Export report' }).click();
@@ -170,8 +170,8 @@ test('storage of other programs is explained, not offered for deletion', async (
   await rig.scan();
   await rig.open();
   await rig.nav('Smart Cleanup Planner');
-  const list = page.getByRole('listbox', { name: 'Cleanup candidates' });
-  await expect(list.getByRole('option')).toHaveCount(1);
+  const list = page.getByRole('grid', { name: 'Cleanup candidates' });
+  await expect(list.getByRole('row')).toHaveCount(1);
   await expect(list).toContainText('film.mp4');
   await page.getByRole('button', { name: 'Other programs (1)' }).click();
   await expect(page.getByTestId('managed-list')).toContainText('iPhone and iPad backups');
@@ -200,7 +200,7 @@ test('every control has a name and something to do', async ({ rig, page }) => {
   const audit = async (where: string) => {
     const r = await page.evaluate(() => {
       const bad: string[] = [];
-      const all = [...document.querySelectorAll<HTMLElement>('button, [role=button], [role=option], [role=separator], select, input')];
+      const all = [...document.querySelectorAll<HTMLElement>('button, [role=button], [role=row], [role=separator], select, input')];
       for (const e of all) {
         // React keeps the handlers of an element on the element itself.
         const props = (e as unknown as Record<string, Record<string, unknown>>)[Object.keys(e).find((k) => k.startsWith('__reactProps$')) ?? ''] ?? {};
@@ -283,7 +283,7 @@ for (const mode of ['Galaxy', 'Sunburst']) {
     // Click: selected everywhere, camera moves closer, the open folder stays.
     await press(page, ['Music']);
     await expect(heading('Music')).toBeVisible();
-    await expect(page.getByTestId('folder-list').getByRole('option', { selected: true })).toContainText('Music');
+    await expect(page.getByTestId('folder-list').getByRole('row', { selected: true })).toContainText('Music');
     await expect(crumbs).toHaveCount(1);
     await still(page);
     expect((await goal(page)).d).toBeLessThan(start.d);

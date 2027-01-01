@@ -6,7 +6,7 @@ import { Rows, Title } from '../components/Inspector';
 import { LABEL } from '../lib/colors';
 import { ago, bytes, count, dateTime, delta, key, percent, plural, rootName, sizeOf } from '../lib/format';
 import { useQuery, useSticky } from '../lib/hooks';
-import { finished, reveal, selectSnapshot, showInUniverse, startScan, useMetric, useSnapshot, useStore } from '../lib/store';
+import { asScanned, finished, reveal, selectSnapshot, showInUniverse, startScan, useMetric, useSnapshot, useStore } from '../lib/store';
 import type { Diff, FileChange, FolderChange, LevelChange, Metric, Path, Snapshot } from '../lib/types';
 import { GrowthMap } from '../viz/GrowthMap';
 import { thin, Timeline, type Bucket } from '../viz/Timeline';
@@ -25,7 +25,7 @@ export function TimeMachine() {
   const [tab, setTab] = useSticky<Tab>('time.tab', 'map');
   const lineages = useMemo(() => {
     const m = new Map<string, Snapshot[]>();
-    for (const s of snapshots.filter(finished)) m.set(s.lineage, [s, ...(m.get(s.lineage) ?? [])]);
+    for (const s of snapshots.filter(finished).map(asScanned)) m.set(s.lineage, [s, ...(m.get(s.lineage) ?? [])]);
     return m;
   }, [snapshots]);
   const list = useMemo(() => (snap && lineages.get(snap.lineage)) || [], [lineages, snap]);
@@ -209,7 +209,7 @@ function Folders({ d, metric, focus, onFocus }: Pickable) {
       ]} />
       <div className="flex gap-3 px-2.5 pt-1 text-dim"><span className="flex-1">Folder</span><span className="w-[92px] text-right">Before</span><span className="w-[92px] text-right">After</span><span className="w-[100px] text-right">Change</span><span className="w-[70px] text-right">Percent</span></div>
       {!rows.length ? <Empty title="None in this comparison" /> : (
-        <List<FolderChange> items={rows} height={34} label="Folders" render={(r) => {
+        <List<FolderChange> plain items={rows} height={34} label="Folders" render={(r) => {
           const [x, y] = [before(r, metric), after(r, metric)];
           return (
             <button type="button" aria-selected={!!focus && key(focus.path) === key(r.path)} className="row h-[33px] w-full gap-3 px-2.5 text-left" title={`${r.path.join(' / ')}\nDouble click to show on the map`} onClick={() => onFocus({ ...r, isDir: true })} onDoubleClick={() => openAt(d, r.path, true, r.state === 'removed' || (which === 'unknownPlaces' && !y))}>
@@ -242,7 +242,7 @@ function FilesTab({ d, metric, focus, onFocus }: Pickable) {
         <span className="num ml-auto text-dim">{total > rows.length ? `Largest ${count(rows.length)} of ${count(total)}` : plural(total, 'file')}</span>
       </div>
       {!rows.length ? <Empty title="None in this comparison" /> : (
-        <List<FileChange> items={rows} height={36} label="Files" render={(f) => (
+        <List<FileChange> plain items={rows} height={36} label="Files" render={(f) => (
           <button type="button" aria-selected={!!focus && key(focus.path) === key(f.path)} className="row h-[35px] w-full gap-3 px-2.5 text-left" title={`${f.path.join(' / ')}\nDouble click to show on the map`} onClick={() => onFocus({ ...f, isDir: false, state: KINDS[which] })} onDoubleClick={() => openAt(d, f.path, false, which === 'removedFiles')}>
             <Dot cat={f.cat} />
             <span className="min-w-0 flex-1 truncate"><span className="font-medium">{f.path.at(-1)}</span><span className="text-dim">  {f.from ? `was ${f.from.join(' / ')}` : f.path.slice(0, -1).join(' / ')}</span></span>

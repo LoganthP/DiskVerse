@@ -389,26 +389,8 @@ impl Shared<'_> {
 
     fn finish(&self, node: Arc<Pending>) {
         let mut b = std::mem::take(&mut *node.build.lock());
-        let mut d = DirRef { hash: None, files: 0, dirs: 0, max_file: 0, newest: 0, unread: b.unread };
-        let (mut logical, mut allocated) = (0, 0);
-        for e in &b.block.entries {
-            logical += e.logical;
-            allocated += e.allocated;
-            match &e.dir {
-                Some(c) => {
-                    d.files += c.files;
-                    d.dirs += c.dirs + 1;
-                    d.max_file = d.max_file.max(c.max_file);
-                    d.newest = d.newest.max(c.newest);
-                }
-                None if e.attrs & (attr::LINK | attr::EXCLUDED) == 0 => {
-                    d.files += 1;
-                    d.max_file = d.max_file.max(e.logical).max(e.allocated);
-                    d.newest = d.newest.max(e.modified);
-                }
-                None => {}
-            }
-        }
+        let (mut d, logical, allocated) = summarize(&b.block.entries);
+        d.unread = b.unread;
         b.block.entries.shrink_to_fit();
         let (hash, data) = b.block.encode();
         d.hash = Some(hash);

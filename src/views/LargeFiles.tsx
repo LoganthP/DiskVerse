@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { BulkBar } from '../components/Bulk';
 import { Inspector } from '../components/Inspector';
+import { ContextMenu, type MenuState } from '../components/Menu';
 import { Button, Empty, Failed, Page, SkeletonRows } from '../components/ui';
 import { LABEL, LEGEND } from '../lib/colors';
 import { bytes, count, extension, key, percent, plural, sizeOf, unitStep } from '../lib/format';
 import { useDebounced, useQuery, useSticky } from '../lib/hooks';
-import { addToCleanup, useMetric, useSnapshot, useStore } from '../lib/store';
+import { preview, useMetric, useSnapshot, useStore } from '../lib/store';
 import type { Category, Path, SortKey } from '../lib/types';
-import { AddIcon, FileTable, NoScan, togglePaths } from './common';
+import { FileTable, NoScan, togglePaths } from './common';
 
 const PRESETS = [
   { id: 'top20', label: 'Top 20', limit: 20, mb: 0 }, { id: 'top50', label: 'Top 50', limit: 50, mb: 0 }, { id: 'top100', label: 'Top 100', limit: 100, mb: 0 }, { id: 'top500', label: 'Top 500', limit: 500, mb: 0 },
@@ -27,6 +29,8 @@ export function LargeFiles() {
   const [picked, setPicked] = useState(new Set<string>());
   // This page's own selection; the map keeps its own.
   const [open, setOpen] = useState<Path | null>(null);
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
   const jump = useStore((s) => s.largeFilter);
   useEffect(() => {
     if (!jump) return;
@@ -69,11 +73,7 @@ export function LargeFiles() {
   const filtered = !!(cat || term.trim() || where.length || preset !== 'top100');
   const note = !data ? 'Reading the index' : !exact ? `${count(rows.length)} largest so far, counting the rest` : min > 0 ? `${plural(data.matched, 'file')} match, ${bytes(matched ?? 0)}` : `${count(rows.length)} largest of ${plural(data.matched, 'file')}`;
   return (
-    <Page title="Large Files" note={note}
-      actions={<>
-        {chosen.length > 0 && <span className="num text-soft">{count(chosen.length)} selected, {bytes(chosen.reduce((a, r) => a + sizeOf(r, metric), 0))}</span>}
-        <Button icon={AddIcon} disabled={!chosen.length} title={chosen.length ? undefined : 'Tick files first'} onClick={() => addToCleanup(chosen.map((c) => c.path), 'large').then(() => setPicked(new Set()))}>Add to cleanup review</Button>
-      </>}>
+    <Page title="Large Files" note={note}>
       <div className="flex flex-wrap items-center gap-2">
         <select className="field" aria-label="Which files" value={preset} onChange={(e) => setPreset(e.target.value)}>{PRESETS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}</select>
         {preset === 'custom' && <label className="flex items-center gap-1.5 text-soft">At least <input className="field num w-[84px]" type="number" min={0} value={custom} onChange={(e) => setCustom(e.target.value)} aria-label="Minimum size in megabytes" /> MB</label>}
@@ -85,10 +85,13 @@ export function LargeFiles() {
       </div>
       <div className="flex min-h-0 flex-1">
         {error ? <Failed message={error} /> : !data || (!rows.length && !exact) ? <div className="glass flex min-w-0 flex-1 flex-col p-3"><SkeletonRows rows={20} height={32} /></div> : !rows.length ? <section className="glass min-w-0 flex-1"><Empty title="No file matches" action={filtered ? <Button onClick={() => { setPreset('top100'); setCat(''); setExt(''); setFolder(''); }}>Clear filters</Button> : undefined}>Lower the size or clear a filter.</Empty></section> : (
-          <FileTable items={rows} picked={picked} open={open} onPick={(ps, on) => setPicked((s) => togglePaths(s, ps, on))} sort={sort} desc={desc} onSort={(k, d) => { setSort(k); setDesc(d); }} onOpen={(i) => setOpen(i.path)} />
+          <FileTable items={rows} picked={picked} open={open} onPick={(ps, on) => setPicked((s) => togglePaths(s, ps, on))} sort={sort} desc={desc} onSort={(k, d) => { setSort(k); setDesc(d); }} onOpen={(i) => setOpen((o) => (o && key(o) === key(i.path) ? null : i.path))} onLook={(i) => { setOpen(i.path); preview(i.path); }}
+            onMenu={(i, x, y) => { setOpen(i.path); setMenu({ path: i.path, isDir: false, x, y, many: chosen.map((c) => c.path) }); }} />
         )}
         <Inspector at={open} onClose={() => setOpen(null)} />
       </div>
+      <BulkBar paths={chosen.map((c) => c.path)} source="large" onClear={() => setPicked(new Set())} />
+      {menu && <ContextMenu at={menu} onClose={closeMenu} />}
     </Page>
   );
 }

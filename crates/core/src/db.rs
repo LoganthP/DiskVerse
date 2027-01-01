@@ -124,12 +124,29 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX dup_groups_hash ON dup_groups(hash);
     CREATE INDEX dup_files_identity ON dup_files(file_id);
     "#,
+    // 4: whole folders in review and history; the picture of a scan after a cleanup
+    r#"
+    ALTER TABLE snapshots ADD COLUMN view_hash BLOB;
+    ALTER TABLE snapshots ADD COLUMN view TEXT;
+    ALTER TABLE cleanup_queue ADD COLUMN is_dir INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE cleanup_queue ADD COLUMN files INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE cleanup_queue ADD COLUMN dirs INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE cleanup_queue ADD COLUMN digest BLOB;
+    ALTER TABLE cleanup_ops ADD COLUMN applied INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE cleanup_items ADD COLUMN is_dir INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE cleanup_items ADD COLUMN files INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE cleanup_items ADD COLUMN dirs INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE cleanup_items ADD COLUMN freed INTEGER NOT NULL DEFAULT 0;
+    UPDATE cleanup_items SET freed=allocated;
+    UPDATE snapshots SET stale=0;
+    "#,
 ];
 
 pub struct Db {
     path: PathBuf,
     writer: Mutex<Connection>,
     readers: Mutex<Vec<Connection>>,
+    pruning: Mutex<()>,
 }
 
 pub struct Reader<'a> {
@@ -171,7 +188,7 @@ impl Db {
         c.pragma_update(None, "foreign_keys", "ON")?;
         c.pragma_update(None, "cache_size", -16_000)?;
         migrate(&mut c, version)?;
-        Ok(Db { path: path.into(), writer: Mutex::new(c), readers: Mutex::default() })
+        Ok(Db { path: path.into(), writer: Mutex::new(c), readers: Mutex::default(), pruning: Mutex::default() })
     }
 
     pub fn write(&self) -> MutexGuard<'_, Connection> {
@@ -217,6 +234,11 @@ impl Db {
         Ok(())
     }
 
+    /// Holds back the removal of unreferenced blocks while new ones are being linked.
+    pub fn pruning(&self) -> MutexGuard<'_, ()> {
+        self.pruning.lock()
+    }
+
     /// Writes a batch of folder blocks in one transaction; known blocks are left untouched.
     pub fn put_blocks(&self, batch: &[(Hash, Vec<u8>)]) -> Result<()> {
         let mut c = self.write();
@@ -241,10 +263,11 @@ impl Db {
 
     /// Removes blocks no remaining snapshot refers to. Must not run while a scan is writing.
     pub fn collect_garbage(&self) -> Result<u64> {
+        let _quiet = self.pruning();
         let r = self.read()?;
         let mut live: HashSet<Hash> = HashSet::new();
         let mut stack: Vec<Hash> = r
-            .prepare("SELECT root_hash FROM snapshots WHERE root_hash IS NOT NULL")?
+            .prepare("SELECT root_hash FROM snapshots WHERE root_hash IS NOT NULL UNION SELECT view_hash FROM snapshots WHERE view_hash IS NOT NULL")?
             .query_map([], |r| r.get::<_, Hash>(0))?
             .collect::<rusqlite::Result<_>>()?;
         while let Some(h) = stack.pop() {

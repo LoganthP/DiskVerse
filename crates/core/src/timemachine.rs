@@ -99,6 +99,8 @@ pub struct Diff {
     pub cats: Vec<CatChange>,
     /// The deepest folder that still explains most of the growth.
     pub driver: Option<FolderChange>,
+    /// Growing folders that do not contain each other, so their sizes may be added up.
+    pub distinct: Vec<FolderChange>,
     pub moves_checked: bool,
 }
 
@@ -362,7 +364,30 @@ pub fn compare(a: &Snap, b: &Snap, slack: i64, alive: &dyn Fn() -> bool) -> Resu
         .map(|i| CatChange { cat: Category::from_u8(i as u8), before: ra.cats[i], after: rb.cats[i] })
         .collect();
     d.driver = driver(&d.growing);
+    d.distinct = distinct(&d.growing);
     Ok(d)
+}
+
+/// Names the places where growth happened, once each: a folder gives way to its subfolders when
+/// those explain at least 60 % of it.
+fn distinct(growing: &[FolderChange]) -> Vec<FolderChange> {
+    let mut below: HashMap<&[String], Vec<&FolderChange>> = HashMap::new();
+    for g in growing.iter().filter(|g| !g.path.is_empty()) {
+        below.entry(&g.path[..g.path.len() - 1]).or_default().push(g);
+    }
+    let mut out = Vec::new();
+    let mut open: Vec<&FolderChange> = below.get(&[][..]).cloned().unwrap_or_default();
+    while let Some(g) = open.pop() {
+        // Recycled files carry invented names; the bin itself says more.
+        let bin = g.path[0].eq_ignore_ascii_case("$Recycle.Bin");
+        match below.get(g.path.as_slice()) {
+            Some(c) if !bin && c.iter().map(|x| x.weight()).sum::<u64>() * 10 >= g.weight() * 6 => open.extend(c),
+            _ => out.push(g.clone()),
+        }
+    }
+    out.sort_by(|a, b| b.weight().cmp(&a.weight()).then_with(|| a.path.cmp(&b.path)));
+    out.truncate(50);
+    out
 }
 
 /// Follows the largest growth downwards while one subfolder explains at least 60 % of it.

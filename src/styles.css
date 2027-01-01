@@ -21,13 +21,13 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
   --bg: #0e1721; --panel: rgb(24 36 49 / 0.72); --panel-solid: #15212d; --raised: #213141; --line: rgb(160 190 215 / 0.14);
-  --text: #eaf1f6; --soft: #b0c1cf; --dim: #8398aa; --solid: #e3eef6; --onsolid: #0e1721; --hover: rgb(170 200 225 / 0.09);
+  --text: #eaf1f6; --soft: #b0c1cf; --dim: #8a9fb1; --solid: #e3eef6; --onsolid: #0e1721; --hover: rgb(170 200 225 / 0.09);
   --good: #2fc06a; --warn: #f5b63f; --bad: #ff7a74; --shadow: 0 18px 50px rgb(2 8 14 / 0.5); --map: #101a24; --edge: rgb(255 255 255 / 0.06);
 }
 :root[data-theme='light'] {
   color-scheme: light;
   --bg: #e6ecf1; --panel: rgb(250 252 253 / 0.78); --panel-solid: #f8fafb; --raised: #dde6ed; --line: rgb(30 55 80 / 0.14);
-  --text: #12202c; --soft: #40556a; --dim: #586d80; --solid: #16283a; --onsolid: #f6f9fb; --hover: rgb(20 50 80 / 0.06);
+  --text: #12202c; --soft: #40556a; --dim: #4f6476; --solid: #16283a; --onsolid: #f6f9fb; --hover: rgb(20 50 80 / 0.06);
   --good: #0b7a3b; --warn: #8a5a00; --bad: #c22f2c; --shadow: 0 18px 50px rgb(40 65 90 / 0.18); --map: #f6f9fb; --edge: rgb(255 255 255 / 0.9);
 }
 
@@ -39,10 +39,15 @@ body {
 .num { font-variant-numeric: tabular-nums; }
 .selectable { user-select: text; }
 
-.card { padding: 14px 16px; }
+/* One spacing scale: 4 inside a line, 8 between controls, 12 between cards, 16 inside a card. */
+.card { padding: 12px 16px 14px; }
 .wrap { overflow-wrap: anywhere; }
+/* Rows of one pixel let each card be exactly as tall as its content; see `Cards`. */
+.cards { display: grid; grid-auto-rows: 1px; column-gap: 12px; margin-bottom: -12px; }
+.cards > * { min-width: 0; padding-bottom: 12px; }
+.cards > [data-fill='true'] > *, .cards > [data-fill='true'] > * > * { height: 100%; }
 
-.grip { position: relative; width: 10px; margin: 0 -1px; flex-shrink: 0; cursor: col-resize; touch-action: none; background: none; border: 0; padding: 0; }
+.grip { position: relative; width: 12px; margin: 0; flex-shrink: 0; cursor: col-resize; touch-action: none; background: none; border: 0; padding: 0; }
 .grip::after { content: ''; position: absolute; inset: 0 4px; margin: auto; height: 40px; border-radius: 2px; background: var(--line); transition: background 140ms, height 140ms; }
 .grip:hover::after, .grip:active::after, .grip:focus-visible::after { background: var(--dim); height: 72px; }
 
@@ -76,7 +81,8 @@ body {
 .btn.ghost { background: transparent; border-color: transparent; }
 .btn.ghost:hover:not(:disabled) { background: var(--hover); }
 .btn.icon { width: 30px; padding: 0; }
-.btn.danger { color: var(--bad); }
+.btn.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 38%, transparent); background: color-mix(in srgb, var(--bad) 7%, transparent); }
+.btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--bad) 16%, transparent); }
 .btn[aria-pressed='true'] { background: var(--raised); }
 
 .field {

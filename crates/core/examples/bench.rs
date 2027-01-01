@@ -141,6 +141,27 @@ fn main() {
     ] {
         println!("{what}: {:.1} ms", call(cmd, a).1);
     }
+    // Whole folders: what is checked on disk before and during a move, and the refreshed totals.
+    let (kids, _) = call("children", json!({ "snapshot": id, "path": [], "limit": 200, "sort": "size", "desc": true }));
+    let dir = kids["items"].as_array().unwrap().iter().find(|i| i["isDir"] == true).unwrap().clone();
+    let path = json!([dir["path"]]);
+    println!("whole folder with {} files:", dir["files"]);
+    println!("  measure: {:.1} ms", call("measure", json!({ "snapshot": id, "paths": path })).1);
+    println!(
+        "  add to review: {:.1} ms",
+        call("queueAdd", json!({ "snapshot": id, "paths": path, "source": "manual" })).1
+    );
+    println!("  insights after that: {:.1} ms", call("insights", json!({ "snapshot": id })).1);
+    let (plan, ms) = call("cleanupPrepare", json!({ "snapshot": id, "paths": path }));
+    println!("  check on disk: {ms:.1} ms, {}", plan["items"][0]["state"]);
+    if std::env::args().any(|a| a == "--move") {
+        let (r, ms) = call("cleanupExecute", json!({ "token": plan["token"], "acknowledgeCaution": true }));
+        println!("  move and refresh totals: {ms:.1} ms, moved {}", r["moved"]);
+        println!(
+            "  open the map again: {:.1} ms",
+            call("children", json!({ "snapshot": id, "path": [], "limit": 200 })).1
+        );
+    }
     println!("peak memory: {:.0} MB", rss_mb("VmHWM"));
     drop(e);
     if opt("--keep").is_none() {

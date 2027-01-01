@@ -211,7 +211,7 @@ fn protected_folders_are_refused_everywhere() {
 }
 
 #[test]
-fn caution_needs_acknowledgement_and_folders_are_refused() {
+fn caution_needs_acknowledgement_and_a_scan_root_is_refused() {
     let r = rig();
     r.file("app/tool.dll", &[1; 50]);
     let id = r.scan();
@@ -219,9 +219,8 @@ fn caution_needs_acknowledgement_and_folders_are_refused() {
     assert_eq!(plan["caution"], 1);
     let e = r.try_call("cleanupExecute", json!({ "token": plan["token"], "acknowledgeCaution": false })).unwrap_err();
     assert_eq!(e["code"], "refused");
-    for p in [json!([["app"]]), json!([[]])] {
-        assert_eq!(r.try_call("cleanupPrepare", json!({ "snapshot": id, "paths": p })).unwrap_err()["code"], "refused");
-    }
+    let root = json!({ "snapshot": id, "paths": [[]] });
+    assert_eq!(r.try_call("cleanupPrepare", root).unwrap_err()["code"], "refused");
 }
 
 #[test]

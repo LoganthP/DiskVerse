@@ -41,11 +41,11 @@ export function GrowthMap({ rows, metric, onOpen, onHover, chosen }: { rows: Lev
           <motion.button
             key={key(r.path)} type="button" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.18, delay: Math.min(i * 0.004, 0.16) }}
             title={`${r.name}\n${bytes(b(r))} before, ${bytes(a(r))} after\n${text}${b(r) && !unknown ? ` (${percent(Math.abs(a(r) - b(r)), b(r))})` : ''}`}
-            aria-label={`${r.name}: ${text}`} aria-pressed={chosen === key(r.path) || undefined} onPointerEnter={() => onHover?.(r)} onPointerLeave={() => onHover?.(null)} onFocus={() => onHover?.(r)} onBlur={() => onHover?.(null)} onClick={() => onOpen(r.path, r.isDir)}
+            aria-label={`${r.name} ${text}`} aria-pressed={chosen === key(r.path) || undefined} onPointerEnter={() => onHover?.(r)} onPointerLeave={() => onHover?.(null)} onFocus={() => onHover?.(r)} onBlur={() => onHover?.(null)} onClick={() => onOpen(r.path, r.isDir)}
             className="absolute flex flex-col items-start overflow-hidden rounded-[5px] px-2 py-1.5 text-left outline-offset-[-3px] hover:brightness-110 aria-pressed:outline-2 aria-pressed:outline-text"
             style={{ left: c.x, top: c.y, width: c.w, height: c.h, background: bg, color: inkOn(bg), padding: c.w < 24 ? 0 : undefined, ...(unknown ? { backgroundImage: 'repeating-linear-gradient(45deg, transparent 0 5px, var(--line) 5px 6px)' } : {}) }}
           >
-            {c.w > 54 && c.h > 22 && <span className="block w-full truncate font-semibold">{r.name}</span>}
+            {c.w > 54 && c.h > 22 && <span className="block w-full truncate font-semibold">{r.name}</span>}{' '}
             {c.w > 54 && c.h > 40 && <span className="num block w-full truncate">{text}</span>}
           </motion.button>
         );

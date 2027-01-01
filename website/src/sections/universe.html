@@ -1,0 +1,41 @@
+<div class="universe">
+  <div class="stage" id="stage" data-state="galaxy">
+    <picture class="poster" id="poster"><img src="/poster-galaxy.webp" width="1600" height="1000" alt="" fetchpriority="high" /></picture>
+    <canvas id="map" aria-hidden="true"></canvas>
+    <div class="labels" id="labels" aria-hidden="true"></div>
+  </div>
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="hero-text">
+      <h1 id="hero-title">Your Storage. Without the Mystery.</h1>
+      <p>Explore every drive, uncover what consumes your space, discover duplicates, and reclaim storage with intelligent, visual analysis.</p>
+      <div class="cta">
+        <a class="btn big" data-download href="https://github.com/LoganthP/DiskVerse/releases"><svg aria-hidden="true"><use href="#i-down" /></svg>Download for Windows</a>
+        <a class="btn big quiet" href="#explore">Explore DiskVerse</a>
+      </div>
+      <p class="fine" data-release-line>Free and open source. Windows 10 and 11.</p>
+    </div>
+  </section>
+  <section class="explore" id="explore" aria-labelledby="explore-title">
+    <div class="explore-ui">
+      <div class="explore-text">
+        <h2 id="explore-title">Explore your storage universe</h2>
+        <div class="views" role="group" aria-label="Shape">
+          <button type="button" aria-pressed="true" data-view="0">Galaxy</button><button type="button" aria-pressed="false" data-view="1">Sunburst</button><button type="button" aria-pressed="false" data-view="2">Treemap</button>
+        </div>
+        <p id="view-text" aria-live="polite">Every folder is a cluster. Every sphere is a file, and its volume is its size.</p>
+      </div>
+      <div class="inspect" id="inspect" aria-live="polite">
+        <div class="crumbs"><button type="button" id="all">Sample drive</button><span id="crumb"></span></div>
+        <div class="num"><strong id="pick-size">412 GB</strong><span id="pick-note">in 10 folders</span></div>
+        <label>Folder <select id="folder"></select></label>
+        <ol id="pick-list"></ol>
+      </div>
+      <div class="tools">
+        <button type="button" data-zoom="0.82" aria-label="Zoom in"><svg aria-hidden="true"><use href="#i-plus" /></svg></button>
+        <button type="button" data-zoom="1.22" aria-label="Zoom out"><svg aria-hidden="true"><use href="#i-minus" /></svg></button>
+        <span class="hint">Drag to turn. Click a folder to fly to it. This is sample data; the page cannot see your computer.</span>
+      </div>
+    </div>
+  </section>
+  <div class="tip" id="tip" role="tooltip" hidden></div>
+</div>

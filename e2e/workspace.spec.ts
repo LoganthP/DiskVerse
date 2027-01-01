@@ -32,7 +32,7 @@ test('a drive without a Recycle Bin is explained before anything is attempted', 
   await expect(dialog.getByRole('button', { name: /^Move/ })).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: /Delete/i })).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: 'Show them in the file manager' })).toBeVisible();
-  await dialog.getByRole('button', { name: 'Keep files' }).click();
+  await dialog.getByRole('button', { name: /^Keep (it|everything)/ }).click();
   expect(films.every((f) => fs.existsSync(f))).toBe(true);
   expect(await rig.rpc('cleanupHistory')).toEqual([]);
 });
@@ -53,13 +53,13 @@ test('a cleanup reports each file, counts honestly and runs once', async ({ rig,
   await move.dblclick();
   const report = page.getByTestId('cleanup-report');
   await expect(report).toContainText('Changed after you confirmed');
-  await expect(report).toContainText('6.0 MB file size');
+  await expect(report).toContainText('1 file6.0 MB');
   await expect(report).toContainText('DiskVerse never does');
   await expect(dialog.getByRole('heading').first()).toContainText('Partly done');
   expect([fs.existsSync(a), fs.existsSync(b)]).toEqual([false, true]);
   await dialog.getByRole('button', { name: 'Check the rest again' }).click();
   await expect(dialog.locator('[data-state=changed]')).toHaveCount(1);
-  await dialog.getByRole('button', { name: 'Keep files' }).click();
+  await dialog.getByRole('button', { name: /^Keep (it|everything)/ }).click();
   expect(await rig.rpc('cleanupHistory')).toHaveLength(1);
 });
 
@@ -78,7 +78,7 @@ test('another scan never inherits a selection, and coming back returns to the pl
   const list = page.getByTestId('folder-list');
   await list.getByText('Films').dblclick();
   await expect(list).toContainText('a.mkv').catch(() => list.getByText('deep').dblclick());
-  await list.getByRole('option').first().click();
+  await list.getByRole('row').first().click();
   await expect(page.getByTestId('crumb-selected')).toBeVisible();
   await scan.selectOption(String(second));
   await expect(list).toContainText('b.flac');
@@ -131,7 +131,7 @@ test('an unplugged drive stays explorable and offers nothing that cannot work', 
   const inspector = page.getByTestId('inspector');
   await expect(inspector).toContainText('drive is not connected');
   await expect(inspector).toContainText('6.0 MB');
-  for (const n of ['Open', 'Show', 'Preview', 'Clean up']) await expect(inspector.getByRole('button', { name: n, exact: true })).toBeDisabled();
+  for (const n of ['Open', 'Show', 'Preview', 'Add to review', 'Move to Trash']) await expect(inspector.getByRole('button', { name: n, exact: true })).toBeDisabled();
   fs.renameSync(away, rig.root);
 });
 
@@ -145,7 +145,7 @@ test('a pasted path opens its scan and highlights the file', async ({ rig, page 
   await page.locator('[role=dialog] [role=option]').filter({ hasText: 'report.pdf' }).click();
   await expect(page.getByTestId('inspector').getByRole('heading', { name: 'report.pdf' })).toBeVisible();
   await expect(page.getByTestId('crumb-selected')).toContainText('report.pdf');
-  await expect(page.getByTestId('folder-list').getByRole('option', { selected: true })).toContainText('report.pdf');
+  await expect(page.getByTestId('folder-list').getByRole('row', { selected: true })).toContainText('report.pdf');
   await page.keyboard.press('Control+k');
   await page.getByRole('combobox', { name: 'Search files, folders and actions' }).fill('/no/such/place');
   await expect(page.getByText('No scan covers this path')).toBeVisible();
@@ -190,20 +190,20 @@ test('two folders are compared level by level', async ({ rig, page }) => {
   await rig.nav('Compare folders');
   for (const [k, n] of [['a', 'Old'], ['b', 'New']]) {
     await page.getByTestId(`side-${k}`).getByRole('button').click();
-    await page.getByRole('dialog').getByRole('option', { name: n }).filter({ hasText: 'MB' }).last().click();
+    await page.getByRole('dialog').getByRole('button', { name: n }).filter({ hasText: 'MB' }).last().click();
     await page.getByRole('dialog').getByRole('button', { name: `Use ${n}` }).click();
     await expect(page.getByRole('dialog')).toBeHidden();
   }
-  const rows = page.getByRole('listbox', { name: 'Entries in both folders' });
+  const rows = page.getByRole('grid', { name: 'Entries in both folders' });
   await expect(rows.locator('[data-state=same]')).toContainText('same');
   await expect(rows.locator('[data-state=changed]')).toContainText('+2.0 MB');
   await expect(rows.locator('[data-state=removed]')).toContainText('only.bin');
   // Both sides open together.
   await rows.locator('[data-state=changed]').dblclick();
-  await expect(rows.getByRole('option')).toHaveCount(1);
+  await expect(rows.getByRole('row')).toHaveCount(1);
   await expect(rows).toContainText('y.bin');
   await expect(page.getByRole('navigation', { name: 'Folder in both sides' })).toContainText('diff');
-  await rows.getByRole('option').dblclick();
+  await rows.getByRole('row').dblclick();
   await expect(page.getByTestId('crumb-selected')).toContainText('y.bin');
 });
 
@@ -269,8 +269,11 @@ test('panels can be hidden, stay hidden, and give their room to the map', async 
   await expect(page.getByTestId('folder-list')).toBeHidden();
   // Without the details panel the selection is described on the map.
   await page.getByTestId('map-surface').focus();
-  await page.keyboard.press('ArrowRight');
-  await expect(page.getByTestId('selected-summary')).toContainText('Films');
+  // Right after a start the map may still be measuring itself.
+  await expect(async () => {
+    await page.keyboard.press('Home');
+    await expect(page.getByTestId('selected-summary')).toContainText('Films', { timeout: 500 });
+  }).toPass();
   await page.getByRole('button', { name: 'Details panel' }).click();
   await expect(page.getByTestId('inspector')).toContainText('Films');
 });

@@ -7,6 +7,8 @@
 use crate::{
     db::Db,
     duplicates,
+    folder::{self, Contents, Digest},
+    managed,
     platform::{self, attr, Bin, LiveStat, NoBin, Volume},
     query::Snap,
     safety::{Level, Policy},
@@ -67,6 +69,13 @@ pub struct PlanItem {
     pub logical: u64,
     pub allocated: u64,
     pub modified: i64,
+    pub is_dir: bool,
+    /// Files and folders below a folder; 1 and 0 for a file.
+    pub files: u64,
+    pub dirs: u64,
+    pub links: u64,
+    /// Bytes on disk that emptying the trash is expected to free.
+    pub freed: u64,
     pub state: State,
     pub note: Option<String>,
     pub level: Level,
@@ -75,6 +84,8 @@ pub struct PlanItem {
     pub duplicate: bool,
     #[serde(skip)]
     pub print: Option<Fingerprint>,
+    #[serde(skip)]
+    pub digest: Option<Digest>,
     #[serde(skip)]
     pub witnesses: Vec<Vec<String>>,
 }
@@ -86,6 +97,10 @@ pub struct Plan {
     pub snapshot_id: i64,
     pub root: String,
     pub items: Vec<PlanItem>,
+    /// Selected items inside selected folders. They move with the folder and are counted once.
+    pub inside: u64,
+    pub files: u64,
+    pub folders: u64,
     pub ready: u64,
     pub blocked: u64,
     pub logical: u64,
@@ -161,6 +176,74 @@ pub fn queue_print(db: &Db, snapshot: i64, rel: &str) -> Result<Option<Fingerpri
         .optional()?)
 }
 
+/// Keeps each place once: an item inside a selected folder moves with that folder.
+fn outermost(paths: &[Vec<String>]) -> (Vec<Vec<String>>, u64) {
+    let all: HashSet<&[String]> = paths.iter().map(Vec::as_slice).collect();
+    let mut seen = HashSet::new();
+    let unique: Vec<&Vec<String>> = paths.iter().filter(|p| seen.insert(p.as_slice())).collect();
+    let n = unique.len();
+    let keep: Vec<Vec<String>> =
+        unique.into_iter().filter(|p| !(1..p.len()).any(|i| all.contains(&p[..i]))).cloned().collect();
+    let inside = (n - keep.len()) as u64;
+    (keep, inside)
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Measure {
+    pub items: u64,
+    /// Selected items inside other selected ones.
+    pub inside: u64,
+    pub folders: u64,
+    pub files: u64,
+    pub logical: u64,
+    pub allocated: u64,
+}
+
+pub fn measure(snap: &Snap, paths: &[Vec<String>]) -> Result<Measure> {
+    let (paths, inside) = outermost(paths);
+    let mut m = Measure { inside, ..Default::default() };
+    // Something that moved a moment ago is simply no longer part of the selection.
+    for e in paths.iter().filter_map(|p| snap.entry(p).ok().flatten()) {
+        m.items += 1;
+        m.folders += u64::from(e.dir.is_some());
+        m.files += e.dir.as_ref().map_or(1, |d| d.files);
+        m.logical += e.logical;
+        m.allocated += e.allocated;
+    }
+    Ok(m)
+}
+
+fn folder_word(n: u64) -> String {
+    format!("{} {}", util::count(n), if n == 1 { "file" } else { "files" })
+}
+
+/// Why a folder must stay although its own place is fine.
+fn folder_problem(c: &Contents) -> Option<(State, String)> {
+    if let Some(p) = &c.mounted {
+        return Some((State::Protected, format!("Another drive is connected inside it, at {}", p.display())));
+    }
+    if c.unread > 0 {
+        let why = c.unread_why.clone().unwrap_or_default();
+        return Some((State::Unavailable, format!("Not everything inside can be read, so DiskVerse leaves it. {why}")));
+    }
+    if c.cloud > 0 {
+        return Some((
+            State::Unavailable,
+            "Holds files that are only in the cloud: manage them with your cloud provider".into(),
+        ));
+    }
+    if c.system > 0 {
+        let name = c.system_name.clone().unwrap_or_default();
+        return Some((
+            State::Protected,
+            format!("Contains {} marked as system files, such as {name}", folder_word(c.system)),
+        ));
+    }
+    c.locked.as_ref().map(|p| {
+        (State::Locked, format!("{} is open in another program. Close it there, then check again", p.display()))
+    })
+}
+
 pub fn prepare(
     db: &Db,
     snap: &Snap,
@@ -168,10 +251,12 @@ pub fn prepare(
     policy: &Policy,
     probe: &BinProbe,
     token: String,
+    ctl: &Control,
 ) -> Result<Plan> {
     if paths.is_empty() {
-        return Err(Error::Invalid("Select at least one file first.".into()));
+        return Err(Error::Invalid("Select at least one item first.".into()));
     }
+    let (paths, inside) = outermost(paths);
     let root = Path::new(&snap.root);
     let home = platform::volume_for(root);
     let bin = home.as_ref().map_or(Bin::yes(), probe);
@@ -181,17 +266,21 @@ pub fn prepare(
     let groups = duplicate_groups(db, snap.id)?;
     let selected: HashSet<String> = paths.iter().map(|p| p.join("/")).collect();
     let mut items = Vec::new();
-    let mut seen = HashSet::new();
-    for path in paths {
-        let rel = path.join("/");
-        if !seen.insert(rel.clone()) {
-            continue;
+    let mut folders = Vec::new();
+    for p in &paths {
+        if snap.entry(p)?.is_some_and(|e| e.dir.is_some()) {
+            folders.push(format!("{}/", p.join("/")));
         }
+    }
+    // A copy that is about to move with a folder proves nothing.
+    let leaves = |rel: &str| selected.contains(rel) || folders.iter().any(|f| rel.starts_with(f.as_str()));
+    for path in &paths {
+        if ctl.cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let rel = path.join("/");
         let entry =
             snap.entry(path)?.ok_or_else(|| Error::Refused("A whole drive or scan root cannot be moved.".into()))?;
-        if entry.dir.is_some() {
-            return Err(Error::Refused("Folders are not moved as a whole. Select the files inside instead.".into()));
-        }
         let abs = util::join(&snap.root, path);
         let expected = queue_print(db, snap.id, &rel)?.unwrap_or(Fingerprint {
             logical: entry.logical,
@@ -199,19 +288,27 @@ pub fn prepare(
             file_id: entry.file_id,
         });
         let live = platform::stat(&abs);
-        let (level, why) = policy.assess(&abs, entry.attrs | live.as_ref().map_or(0, |s| s.attrs));
+        let attrs = entry.attrs | live.as_ref().map_or(0, |s| s.attrs);
+        let (level, why) =
+            if entry.dir.is_some() { policy.assess_folder(&abs, attrs) } else { policy.assess(&abs, attrs) };
         let mut it = PlanItem {
             location: abs.parent().unwrap_or(root).to_string_lossy().into_owned(),
             path: path.clone(),
             logical: entry.logical,
             allocated: entry.allocated,
             modified: entry.modified,
+            is_dir: entry.dir.is_some(),
+            files: entry.dir.as_ref().map_or(1, |d| d.files),
+            dirs: entry.dir.as_ref().map_or(0, |d| d.dirs),
+            links: 0,
+            freed: entry.allocated,
             state: State::Ready,
             note: why,
             level,
             shared: false,
             duplicate: false,
             print: Some(expected),
+            digest: None,
             witnesses: vec![],
         };
         let mut set = |state, note: String| {
@@ -224,14 +321,15 @@ pub fn prepare(
                 set(State::Missing, "No longer at this location".into())
             }
             Err(e) => set(State::Unavailable, describe(&e).1),
-            Ok(s) if !s.is_file => set(State::Changed, "No longer a regular file".into()),
+            Ok(s) if it.is_dir && !s.is_dir => set(State::Changed, "No longer a folder".into()),
+            Ok(s) if !it.is_dir && !s.is_file => set(State::Changed, "No longer a regular file".into()),
             Ok(s) if s.attrs & attr::CLOUD != 0 => {
                 set(State::Unavailable, "Stored in the cloud: manage it with your cloud provider".into())
             }
             Ok(_) if !contained(root, &abs) => {
                 set(State::Protected, "Its folder now leads outside the scanned location".into())
             }
-            Ok(s) if !expected.matches(&s) => {
+            Ok(s) if !it.is_dir && !expected.matches(&s) => {
                 set(State::Changed, "Changed since you reviewed it. Review it again to continue".into());
                 (it.logical, it.allocated, it.modified) = (s.logical, s.allocated, s.modified);
             }
@@ -247,7 +345,15 @@ pub fn prepare(
                     items.push(it);
                     continue;
                 }
-                if bin.max_file.is_some_and(|m| s.logical > m) {
+                if it.is_dir {
+                    check_folder(db, snap, path, &abs, &s, ctl, &mut it)?;
+                    if it.state != State::Ready {
+                        items.push(it);
+                        continue;
+                    }
+                }
+                let size = if it.is_dir { it.logical } else { s.logical };
+                if bin.max_file.is_some_and(|m| size > m) {
                     it.state = State::NoBin;
                     it.note = Some(format!(
                         "Larger than the {0} of this drive allows, so Windows would delete it for good. You can enlarge it in the {0} properties.",
@@ -261,8 +367,13 @@ pub fn prepare(
                     items.push(it);
                     continue;
                 }
+                if it.is_dir {
+                    items.push(it);
+                    continue;
+                }
                 it.allocated = s.allocated;
                 it.shared = s.links > 1;
+                it.freed = if it.shared { 0 } else { s.allocated };
                 if it.shared {
                     it.note = Some("Other names point to the same data, so this frees no space".into());
                 }
@@ -272,7 +383,7 @@ pub fn prepare(
                         it.duplicate = true;
                         it.witnesses = members
                             .iter()
-                            .filter(|m| !selected.contains(&m.0))
+                            .filter(|m| !leaves(&m.0))
                             .filter(|m| {
                                 let p = util::join(&snap.root, &duplicates::split(&m.0));
                                 platform::stat(&p)
@@ -297,8 +408,11 @@ pub fn prepare(
         root: snap.root.clone(),
         ready: ready.len() as u64,
         blocked: (items.len() - ready.len()) as u64,
+        inside,
+        files: ready.iter().map(|i| i.files).sum(),
+        folders: ready.iter().filter(|i| i.is_dir).count() as u64,
         logical: ready.iter().map(|i| i.logical).sum(),
-        allocated: ready.iter().filter(|i| !i.shared).map(|i| i.allocated).sum(),
+        allocated: ready.iter().map(|i| i.freed).sum(),
         caution: ready.iter().filter(|i| i.level == Level::Caution).count() as u64,
         destination: trash_name(),
         free_now: home.as_ref().map(|v| v.available),
@@ -308,6 +422,91 @@ pub fn prepare(
         created: Instant::now(),
         items,
     })
+}
+
+/// Reads a folder again and compares it with what was scanned or last reviewed.
+fn check_folder(
+    db: &Db,
+    snap: &Snap,
+    path: &[String],
+    abs: &Path,
+    top: &LiveStat,
+    ctl: &Control,
+    it: &mut PlanItem,
+) -> Result<()> {
+    let c = match folder::live(abs, true, ctl) {
+        Ok(c) => c,
+        Err(Error::Io(e)) => {
+            (it.state, it.note) = (State::Unavailable, Some(describe(&e).1));
+            return Ok(());
+        }
+        Err(e) => return Err(e),
+    };
+    let was = (it.files, it.logical);
+    (it.files, it.dirs, it.links) = (c.files, c.dirs, c.links);
+    (it.logical, it.allocated, it.freed) = (c.logical, c.allocated, c.allocated.saturating_sub(c.shared));
+    it.modified = it.modified.max(top.modified);
+    if let Some((state, note)) = folder_problem(&c) {
+        (it.state, it.note) = (state, Some(note));
+        return Ok(());
+    }
+    let reviewed: Option<Option<[u8; 16]>> = db
+        .read()?
+        .query_row(
+            "SELECT digest FROM cleanup_queue WHERE snapshot_id=?1 AND path=?2",
+            params![snap.id, path.join("/")],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let expected = match reviewed.flatten() {
+        Some(b) => Some(Digest::from_bytes(b)),
+        None => folder::scanned(snap, path)?,
+    };
+    let same_folder = it.print.is_some_and(|p| p.file_id == 0 || top.file_id == 0 || p.file_id == top.file_id);
+    it.digest = Some(c.digest);
+    // What moves is the folder that was just read, so its identity is taken from now on.
+    it.print = Some(Fingerprint { logical: 0, modified: top.modified, file_id: top.file_id });
+    if expected != Some(c.digest) || !same_folder {
+        it.state = State::Changed;
+        it.note = Some(if expected.is_none() {
+            "The scan did not see everything inside. Check the numbers, then use the current version".into()
+        } else if was == (c.files, c.logical) {
+            "Something inside changed since you reviewed it".into()
+        } else {
+            format!("Changed since you reviewed it: {} then, {} now", folder_word(was.0), folder_word(c.files))
+        });
+        return Ok(());
+    }
+    let mut notes = Vec::new();
+    let inside = managed::find(&snap.at(path)?, 100 << 20)?;
+    if let Some(m) = inside.first().filter(|_| it.level == Level::Normal) {
+        notes.push(format!("Contains {}", m.name));
+        it.level = Level::Caution;
+    }
+    if c.programs > 0 && it.level == Level::Normal {
+        notes.push(format!("Contains {} of programs", folder_word(c.programs)));
+        it.level = Level::Caution;
+    }
+    if c.links > 0 {
+        notes.push("Links inside move as links, what they lead to stays".into());
+    }
+    if c.shared > 0 {
+        notes.push("Some files have other names elsewhere and free no space".into());
+    }
+    it.shared = it.freed == 0 && c.allocated > 0;
+    if !notes.is_empty() {
+        it.note = Some(it.note.take().into_iter().chain(notes).collect::<Vec<_>>().join(". "));
+    }
+    Ok(())
+}
+
+/// Accepts a folder as it is now. Returns files, folders, sizes and the checksum to expect.
+pub fn review_folder(abs: &Path, ctl: &Control) -> Result<Contents> {
+    let c = folder::live(abs, false, ctl)?;
+    match folder_problem(&c) {
+        Some((_, why)) => Err(Error::Refused(why)),
+        None => Ok(c),
+    }
 }
 
 const IN_USE: &str = "Open in another program. Close it there, then check again";
@@ -330,6 +529,9 @@ pub struct ItemResult {
     pub path: Vec<String>,
     pub logical: u64,
     pub allocated: u64,
+    pub is_dir: bool,
+    pub files: u64,
+    pub dirs: u64,
     pub moved: bool,
     pub error: Option<String>,
 }
@@ -341,6 +543,9 @@ pub struct Report {
     pub snapshot_id: i64,
     pub moved: u64,
     pub failed: u64,
+    /// Files moved, counting those inside folders.
+    pub files: u64,
+    pub folders: u64,
     pub logical: u64,
     pub allocated: u64,
     pub items: Vec<ItemResult>,
@@ -353,14 +558,24 @@ fn move_one(plan: &Plan, it: &PlanItem, policy: &Policy) -> std::result::Result<
     let root = Path::new(&plan.root);
     let abs = util::join(&plan.root, &it.path);
     if !root.exists() {
-        return Err("The drive was disconnected. The file was not touched".into());
+        return Err("The drive was disconnected. Nothing was touched".into());
     }
     let live = platform::stat(&abs).map_err(|e| describe(&e).1)?;
-    if policy.assess(&abs, live.attrs).0 == Level::Protected || !contained(root, &abs) {
+    let level = if it.is_dir { policy.assess_folder(&abs, live.attrs).0 } else { policy.assess(&abs, live.attrs).0 };
+    if level == Level::Protected || !contained(root, &abs) {
         return Err("This location is protected".into());
     }
     let print = it.print.ok_or("Not reviewed")?;
-    if !live.is_file || !print.matches(&live) {
+    if it.is_dir {
+        let same = live.is_dir && (print.file_id == 0 || print.file_id == live.file_id);
+        let now = if same { folder::live(&abs, false, &Control::default()).ok() } else { None };
+        let Some(now) = now.filter(|c| Some(c.digest) == it.digest) else {
+            return Err("Its contents changed after you confirmed. Review it again".into());
+        };
+        if let Some((_, why)) = folder_problem(&now) {
+            return Err(why);
+        }
+    } else if !live.is_file || !print.matches(&live) {
         return Err("Changed after you confirmed. Review it again".into());
     }
     if it.duplicate {
@@ -378,14 +593,24 @@ fn move_one(plan: &Plan, it: &PlanItem, policy: &Policy) -> std::result::Result<
         }
     }
     platform::can_move(&abs).map_err(|e| blocked(&e).1.unwrap_or_default())?;
-    trash::delete(&abs).map_err(|e| trash_error(&e))?;
+    if let Err(e) = trash::delete(&abs) {
+        let why = trash_error(&e);
+        // A refused folder should be whole. Say so when it is not.
+        let whole =
+            !it.is_dir || folder::live(&abs, false, &Control::default()).is_ok_and(|c| Some(c.digest) == it.digest);
+        return Err(if whole {
+            why
+        } else {
+            format!("{why}. Some of its contents may already be in the {}. Check the folder", trash_name())
+        });
+    }
     if !root.exists() {
-        return Err("The drive was disconnected while the file was moving. Reconnect it and check the file".into());
+        return Err("The drive was disconnected during the move. Reconnect it and check what is there".into());
     }
     // Believe the filesystem, not the return value.
     match platform::stat(&abs) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        _ => Err(format!("The system reported success, but the file is still there. {} did not take it", trash_name())),
+        _ => Err(format!("The system reported success, but it is still there. {} did not take it", trash_name())),
     }
 }
 
@@ -431,6 +656,8 @@ pub fn execute(db: &Db, plan: &Plan, policy: &Policy, mut progress: impl FnMut(u
         snapshot_id: plan.snapshot_id,
         moved: 0,
         failed: 0,
+        files: 0,
+        folders: 0,
         logical: 0,
         allocated: 0,
         items: vec![],
@@ -444,20 +671,27 @@ pub fn execute(db: &Db, plan: &Plan, policy: &Policy, mut progress: impl FnMut(u
         let mut c = db.write();
         let tx = c.transaction()?;
         tx.execute(
-            "INSERT INTO cleanup_items(op_id,path,logical,allocated,status,error) VALUES (?1,?2,?3,?4,?5,?6)",
-            params![op, rel, it.logical, it.allocated, if r.is_ok() { "moved" } else { "failed" }, r.as_ref().err()],
+            "INSERT INTO cleanup_items(op_id,path,logical,allocated,status,error,is_dir,files,dirs,freed)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            params![
+                op,
+                rel,
+                it.logical,
+                it.allocated,
+                if r.is_ok() { "moved" } else { "failed" },
+                r.as_ref().err(),
+                it.is_dir,
+                it.files,
+                it.dirs,
+                it.freed
+            ],
         )?;
         if r.is_ok() {
             rep.moved += 1;
             rep.logical += it.logical;
-            rep.allocated += if it.shared { 0 } else { it.allocated };
-            tx.execute("DELETE FROM cleanup_queue WHERE snapshot_id=?1 AND path=?2", params![plan.snapshot_id, rel])?;
-            tx.execute(
-                "UPDATE dup_files SET trashed=1 WHERE path=?2 AND group_id IN
-                 (SELECT g.id FROM dup_groups g JOIN dup_runs r ON r.id=g.run_id WHERE r.snapshot_id=?1)",
-                params![plan.snapshot_id, rel],
-            )?;
-            tx.execute("UPDATE snapshots SET stale=stale+1 WHERE id=?1", [plan.snapshot_id])?;
+            rep.allocated += it.freed;
+            rep.files += it.files;
+            rep.folders += u64::from(it.is_dir);
         } else {
             rep.failed += 1;
         }
@@ -471,6 +705,9 @@ pub fn execute(db: &Db, plan: &Plan, policy: &Policy, mut progress: impl FnMut(u
             path: it.path.clone(),
             logical: it.logical,
             allocated: it.allocated,
+            is_dir: it.is_dir,
+            files: it.files,
+            dirs: it.dirs,
             moved: r.is_ok(),
             error: r.err(),
         });
@@ -501,6 +738,8 @@ pub struct OpView {
     pub selected: u64,
     pub moved: u64,
     pub failed: u64,
+    /// Files moved, counting those inside folders.
+    pub files: u64,
     pub logical: u64,
     pub allocated: u64,
     pub free_before: Option<u64>,
@@ -510,7 +749,8 @@ pub struct OpView {
 pub fn history(db: &Db) -> Result<Vec<OpView>> {
     let c = db.read()?;
     let mut st = c.prepare(
-        "SELECT id,snapshot_id,root,started,finished,status,selected,moved,failed,logical,allocated,free_before,free_after
+        "SELECT id,snapshot_id,root,started,finished,status,selected,moved,failed,logical,allocated,free_before,free_after,
+         (SELECT COALESCE(SUM(files),0) FROM cleanup_items i WHERE i.op_id=cleanup_ops.id AND i.status='moved')
          FROM cleanup_ops ORDER BY id DESC LIMIT 500",
     )?;
     let v = st.query_map([], |r| {
@@ -528,6 +768,7 @@ pub fn history(db: &Db) -> Result<Vec<OpView>> {
             allocated: r.get(10)?,
             free_before: r.get(11)?,
             free_after: r.get(12)?,
+            files: r.get(13)?,
         })
     })?;
     Ok(v.collect::<rusqlite::Result<_>>()?)
@@ -536,7 +777,7 @@ pub fn history(db: &Db) -> Result<Vec<OpView>> {
 pub fn items(db: &Db, op: i64) -> Result<Vec<ItemResult>> {
     let c = db.read()?;
     let mut st = c.prepare(
-        "SELECT path,logical,allocated,status,error FROM cleanup_items WHERE op_id=?1 ORDER BY id LIMIT 5000",
+        "SELECT path,logical,allocated,status,error,is_dir,files,dirs FROM cleanup_items WHERE op_id=?1 ORDER BY id LIMIT 5000",
     )?;
     let v = st.query_map([op], |r| {
         Ok(ItemResult {
@@ -545,6 +786,9 @@ pub fn items(db: &Db, op: i64) -> Result<Vec<ItemResult>> {
             allocated: r.get(2)?,
             moved: r.get::<_, String>(3)? == "moved",
             error: r.get(4)?,
+            is_dir: r.get(5)?,
+            files: r.get(6)?,
+            dirs: r.get(7)?,
         })
     })?;
     Ok(v.collect::<rusqlite::Result<_>>()?)

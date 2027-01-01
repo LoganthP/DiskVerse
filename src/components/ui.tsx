@@ -1,6 +1,6 @@
 import { AlertTriangle, Check, ChevronDown, Info, LoaderCircle, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent as RKey, type PointerEvent as RPointer, type ReactNode } from 'react';
+import { Children, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent as RKey, type PointerEvent as RPointer, type ReactNode } from 'react';
 import { CATS, LABEL, LEGEND, palette } from '../lib/colors';
 import { bytes, percent, sizeOf } from '../lib/format';
 import { useCalm, useTheme } from '../lib/hooks';
@@ -19,7 +19,7 @@ export function Button({ kind, icon, busy, children, className = '', ...p }: Btn
 
 export function Page({ title, note, actions, children }: { title: string; note?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2.5 px-4 pt-1.5 pb-3">
+    <div className="flex h-full min-h-0 flex-col gap-3 px-4 pt-1.5 pb-3">
       <header className="flex min-h-[32px] flex-wrap items-center gap-x-3 gap-y-1.5">
         <h1 className="text-[19px] font-semibold tracking-[-0.015em]">{title}</h1>
         {note && <div className="min-w-0 truncate text-soft">{note}</div>}
@@ -79,10 +79,12 @@ export function Check2({ on, onChange, label, disabled }: { on: boolean | 'mixed
     <button
       type="button" role="checkbox" aria-checked={on} aria-label={label} disabled={disabled}
       onClick={(e) => { e.stopPropagation(); onChange(); }}
-      className={`grid size-[17px] shrink-0 place-items-center rounded-[5px] border disabled:opacity-35 ${on ? 'border-transparent bg-solid text-onsolid' : 'border-dim/60'}`}
+      className="-m-1 grid size-[25px] shrink-0 place-items-center rounded-[7px] disabled:opacity-35"
     >
-      {on === true && <Check size={12} strokeWidth={3} />}
-      {on === 'mixed' && <span className="h-[2px] w-2 rounded bg-onsolid" />}
+      <span className={`grid size-[17px] place-items-center rounded-[5px] border ${on ? 'border-transparent bg-solid text-onsolid' : 'border-dim/60'}`}>
+        {on === true && <Check size={12} strokeWidth={3} />}
+        {on === 'mixed' && <span className="h-[2px] w-2 rounded bg-onsolid" />}
+      </span>
     </button>
   );
 }
@@ -295,6 +297,52 @@ export function Panel({ title, note, action, children, className = '', testid }:
       <div className="mb-1.5 flex min-h-[22px] items-baseline gap-2"><h2 className="shrink-0 font-semibold">{title}</h2>{note && <span className="min-w-0 truncate text-dim">{note}</span>}{action && <span className="ml-auto shrink-0">{action}</span>}</div>
       {children}
     </section>
+  );
+}
+const GUTTER = 12;
+/**
+ * Cards in columns of equal width, in reading order: each goes to the column that is shortest so
+ * far. Heights come from the content, and the distance between cards is the same everywhere.
+ */
+export function Cards({ children, min = 340, max = 4, label }: { children: ReactNode; min?: number; max?: number; label: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [cols, setCols] = useState(0);
+  useLayoutEffect(() => {
+    const el = box.current!;
+    const place = () => {
+      const n = Math.max(1, Math.min(max, Math.floor((el.clientWidth + GUTTER) / (min + GUTTER))));
+      setCols(n);
+      const cards = [...el.children] as HTMLElement[];
+      const ends = Array<number>(n).fill(0);
+      const last: (HTMLElement | undefined)[] = Array(n).fill(undefined);
+      // Natural heights, not those of cards that were stretched before.
+      for (const c of cards) c.dataset.fill = '';
+      const size = cards.map((c) => Math.ceil((c.firstElementChild as HTMLElement).offsetHeight));
+      cards.forEach((c, i) => {
+        const at = ends.indexOf(Math.min(...ends));
+        c.style.gridArea = `${ends[at] + 1} / ${at + 1} / span ${size[i] + GUTTER} / span 1`;
+        ends[at] += size[i] + GUTTER;
+        last[at] = c;
+      });
+      // Columns that end almost together end exactly together.
+      const end = Math.max(...ends);
+      last.forEach((c, i) => {
+        if (!c || ends[i] === end || end - ends[i] > 72) return;
+        const [from, col] = c.style.gridArea.split(' / ');
+        c.style.gridArea = `${from} / ${col} / ${end + 1} / span 1`;
+        c.dataset.fill = 'true';
+      });
+    };
+    place();
+    const watch = new ResizeObserver(place);
+    watch.observe(el);
+    for (const c of el.children) watch.observe(c.firstElementChild!);
+    return () => watch.disconnect();
+  }, [min, max, children]);
+  return (
+    <div ref={box} role="group" aria-label={label} className="cards" style={{ gridTemplateColumns: `repeat(${cols || 1}, minmax(0, 1fr))` }}>
+      {Children.toArray(children).map((c, i) => <div key={(c as { key?: string }).key ?? i}><div>{c}</div></div>)}
+    </div>
   );
 }
 export const Link = ({ children, onClick }: { children: ReactNode; onClick: () => void }) => (

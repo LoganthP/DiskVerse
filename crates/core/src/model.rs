@@ -4,7 +4,7 @@
 //! the hash of its contents, so an unchanged folder costs nothing in later snapshots, comparing
 //! snapshots can skip identical subtrees, and any folder can be opened with a single lookup.
 
-use crate::{classify, Error, Result};
+use crate::{classify, platform::attr, Error, Result};
 use serde::{Deserialize, Serialize};
 
 pub type Hash = [u8; 16];
@@ -98,6 +98,33 @@ impl DirBlock {
     pub fn get(&self, name: &str) -> Option<&Entry> {
         self.entries.binary_search_by(|e| e.name.as_str().cmp(name)).ok().map(|i| &self.entries[i])
     }
+}
+
+/// Whether an entry counts as a file. Links and excluded places are only named.
+pub fn counted(e: &Entry) -> bool {
+    e.dir.is_none() && e.attrs & (attr::LINK | attr::EXCLUDED) == 0
+}
+
+/// Totals of a folder from its entries: the reference (still without hash and unread places),
+/// file sizes and space on disk.
+pub fn summarize(entries: &[Entry]) -> (DirRef, u64, u64) {
+    let mut d = DirRef { hash: None, files: 0, dirs: 0, max_file: 0, newest: 0, unread: 0 };
+    let (mut logical, mut allocated) = (0, 0);
+    for e in entries {
+        logical += e.logical;
+        allocated += e.allocated;
+        if let Some(c) = &e.dir {
+            d.files += c.files;
+            d.dirs += c.dirs + 1;
+            d.max_file = d.max_file.max(c.max_file);
+            d.newest = d.newest.max(c.newest);
+        } else if counted(e) {
+            d.files += 1;
+            d.max_file = d.max_file.max(e.logical).max(e.allocated);
+            d.newest = d.newest.max(e.modified);
+        }
+    }
+    (d, logical, allocated)
 }
 
 pub fn dominant(cats: &Cats) -> u8 {

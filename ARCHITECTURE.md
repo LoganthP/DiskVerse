@@ -99,3 +99,13 @@ is what makes returning exact. Slow frames first lower the resolution, then swit
 `store.ts` holds the open folder and the selection separately. `clicks.ts` is the one rule for clicks on every map: a double
 click means what its first click hit, because the camera is already moving. `moveTo` is the only way to change the shown scan.
 `stage.ts` keeps the camera from before a selection; `View3D.tsx` keeps the last camera of every folder.
+
+## After a cleanup: the view
+
+A snapshot never changes. When something moves to the Recycle Bin, `view.rs` builds a second root that leaves it out and shares
+every untouched folder block with the snapshot. Map, lists, search, totals, insights and the planner read the view; Time Machine,
+History and exports read the snapshot. Cleanups are applied after they finish, to the scan they came from and to later scans of
+the same place; one that was cut off is caught up at the next start.
+
+`folder.rs` reads a folder from disk with several threads and sums one hash per entry, so the order does not matter. The same sum
+can be computed from a snapshot without touching the disk.

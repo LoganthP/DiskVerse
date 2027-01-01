@@ -1,0 +1,25 @@
+<section class="download" id="download" aria-labelledby="download-title">
+  <div class="horizon" aria-hidden="true"></div>
+  <div class="wrap">
+    <h2 id="download-title">DiskVerse for Windows</h2>
+    <p class="lead">Windows 10 and 11, 64-bit. Free, MIT licensed.</p>
+    <a class="btn huge" data-download href="https://github.com/LoganthP/DiskVerse/releases"><svg aria-hidden="true"><use href="#i-down" /></svg><span data-download-label>Download DiskVerse for Windows</span></a>
+    <p class="status" data-status role="status">Looking up the latest release</p>
+    <dl class="facts">
+      <div><dt>Version</dt><dd data-version>…</dd></div>
+      <div><dt>Released</dt><dd data-date>…</dd></div>
+      <div><dt>Size</dt><dd data-size>…</dd></div>
+      <div><dt>Needs</dt><dd>About 20 MB on disk, no administrator rights</dd></div>
+      <div><dt>Notes</dt><dd><a data-notes href="https://github.com/LoganthP/DiskVerse/releases">What changed</a></dd></div>
+    </dl>
+    <div class="sum" data-sum-box hidden>
+      <div><span>SHA-256</span><code data-sum></code></div>
+      <button type="button" class="btn small quiet" data-copy-sum><svg aria-hidden="true"><use href="#i-copy" /></svg><span>Copy SHA-256</span></button>
+    </div>
+    <div class="guides">
+      <details><summary>How to install it</summary><ol><li>Open the downloaded file.</li><li>Windows may show “Windows protected your PC”, because this installer is not code-signed. Compare the SHA-256 below this button first. If it matches, choose “More info”, then “Run anyway”.</li><li>Choose a folder and whether you want a desktop shortcut. DiskVerse installs for your account only.</li><li>If WebView2 is missing, the installer gets it from Microsoft. Windows 11 already has it.</li></ol></details>
+      <details><summary>How to check the SHA-256</summary><p>Open PowerShell in your Downloads folder and run:</p><pre><code data-command>Get-FileHash .\DiskVerse-setup.exe -Algorithm SHA256</code></pre><p>The result must be the same as the SHA-256 on this page. Large and small letters do not matter.</p></details>
+      <details><summary>Which systems are supported</summary><ul data-systems><li><strong>Windows 10 and 11, 64-bit:</strong> supported. The release workflow installs, starts and removes DiskVerse on Windows before it publishes.</li><li><strong>Linux:</strong> the app runs and is tested from source on Ubuntu. There is no download yet.</li><li><strong>macOS:</strong> the code is written for it, but nobody has tried it on a Mac. There is no download.</li></ul></details>
+    </div>
+  </div>
+</section>

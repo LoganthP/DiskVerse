@@ -1,6 +1,6 @@
 import { CopyCheck, ShieldCheck } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { List } from '../components/List';
+import { Line, List } from '../components/List';
 import { Banner, Button, Check2, Empty, Failed, Page, SkeletonRows, Stat } from '../components/ui';
 import { ago, bytes, count, duration, fileDate, key, plural, unitStep } from '../lib/format';
 import { useQuery } from '../lib/hooks';
@@ -75,11 +75,11 @@ export function Duplicates() {
                   const ex = extras(g);
                   const n = ex.filter((f) => picked.has(key(f.path))).length;
                   return (
-                    <div role="option" tabIndex={0} aria-selected={open === g.id} className="row h-[45px] cursor-default gap-3 px-2.5" onClick={() => setOpen(g.id)} onKeyDown={(e) => e.key === 'Enter' && setOpen(g.id)}>
+                    <Line tabIndex={0} aria-selected={open === g.id} className="row h-[45px] cursor-default gap-3 px-2.5" onClick={() => setOpen(g.id)} onKeyDown={(e) => e.key === 'Enter' && setOpen(g.id)}>
                       <Check2 on={n > 0 && (n === ex.length || 'mixed')} disabled={!ex.length} onChange={() => toggle(g, n === 0)} label={`Select extra copies of ${g.files[0].path.at(-1)}`} />
                       <div className="min-w-0 flex-1"><div className="truncate font-medium" title={g.files[g.keep].path.join(' / ')}>{g.files[g.keep].path.at(-1)}</div><div className="num text-dim">{g.files.filter((f) => !f.trashed).length} copies of {bytes(g.size)}</div></div>
                       <span className="num font-medium">{bytes(g.reclaimable)}</span>
-                    </div>
+                    </Line>
                   );
                 }} />
               </section>

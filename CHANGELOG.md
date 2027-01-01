@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.0
+
+- Whole folders can go to review and to the Recycle Bin. Their contents are read again from disk first, and once more right
+  before the move; anything that changed keeps the folder in place
+- The same actions in the same order everywhere: Explore, Open, Show, Copy path, Skip, Add to review, Move to Recycle Bin.
+  Also in the context menus of Explore and Large Files, and for selections, which are counted once even if they overlap
+- "Already added" leads to the entry in the review list; the list shows details, can be undone, and its size is on the Cleanup
+  button. What could not be moved goes there by itself
+- After a cleanup the map, lists, search and totals leave the moved items out at once. Time Machine still compares what each
+  scan really saw
+- Intelligence uses one grid with equal distances. Growth names each place once instead of every parent folder, and a full
+  Recycle Bin is mentioned as such
+- Lists are usable with a screen reader and the keyboard, including the menu key. Contrast and target sizes corrected
+- Adding to review no longer discards finished analyses
+- Databases from 1.2 are upgraded on first start. Version 1.2 cannot open them afterwards
+
 ## 1.2.0
 
 - Cleanup checks first whether a drive has a Recycle Bin. USB sticks usually have none: DiskVerse says so and leaves the files

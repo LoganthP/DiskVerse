@@ -1,0 +1,21 @@
+<section class="time" id="time" aria-labelledby="time-title">
+  <div class="wrap">
+    <div class="split">
+      <h2 id="time-title">Go back and see when it got full</h2>
+      <p>Every scan is kept as a snapshot. Put two of them side by side and DiskVerse shows which folders grew, which shrank, and which files came and went.</p>
+    </div>
+    <div class="machine">
+      <div class="tiles" id="tiles" role="img" aria-label="Folders on the chosen date, coloured by change since September"></div>
+      <div class="changes" aria-live="polite">
+        <p class="num"><strong id="time-total"></strong><span id="time-delta"></span></p>
+        <h3>New since then</h3><ul id="time-new"></ul>
+        <h3>Gone since then</h3><ul id="time-gone"></ul>
+      </div>
+    </div>
+    <div class="dial">
+      <input type="range" id="when" min="0" max="4" step="1" value="4" aria-label="Snapshot compared with September" list="dates" />
+      <div class="ticks" id="ticks" aria-hidden="true"></div>
+    </div>
+    <div class="key"><span><i class="shrank"></i>Smaller than in September</span><span><i class="same"></i>Unchanged</span><span><i class="grew"></i>Larger</span><span class="fine">Sample snapshots</span></div>
+  </div>
+</section>

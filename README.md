@@ -3,24 +3,27 @@
 **Understand every gigabyte.** DiskVerse is a native desktop app that maps where your storage goes, shows how it changes
 between scans, finds byte-verified duplicates and helps you clean up without surprises. Everything stays on your computer.
 
+**[Website](https://loganthp.github.io/DiskVerse/)** and **[download for Windows](https://github.com/LoganthP/DiskVerse/releases/latest)**
+
 ![3D Galaxy](docs/images/galaxy.png)
 
 | | |
 |---|---|
 | **Understand** | Treemap, 3D sunburst and 3D galaxy views of one real scan, with a folder list and inspector that follow along |
 | **Discover** | Storage Time Machine compares any two scans: added, removed, modified, moved, and honestly "not comparable" |
-| **Optimize** | Duplicate Finder and Smart Cleanup Planner explain every candidate; files go to the Recycle Bin, never straight to deletion |
+| **Optimize** | Duplicate Finder and Smart Cleanup Planner explain every candidate; files and folders go to the Recycle Bin, never straight to deletion |
 
 ![Storage Time Machine](docs/images/timemachine.png)
 
 ## Install
 
-Windows 10 or 11, x64: run `DiskVerse_1.2.0_x64-setup.exe`. It installs for your account only and needs no administrator
+Windows 10 or 11, x64: download the installer from the [latest release](https://github.com/LoganthP/DiskVerse/releases/latest). It installs for your account only and needs no administrator
 rights. The installer is **not code-signed**, so Windows SmartScreen may warn about an unknown publisher; compare its
 SHA-256 with `SHA256SUMS.txt` before you continue. If the WebView2 runtime is missing (it ships with Windows 11), the
 installer downloads it from Microsoft.
 
-macOS and Linux packages are produced by the release workflow. See [RELEASE.md](RELEASE.md).
+There are no macOS or Linux downloads yet. On Linux the app runs from source; macOS has not been tried. How a release is made:
+[RELEASE.md](RELEASE.md).
 
 ## What it does
 
@@ -32,6 +35,7 @@ macOS and Linux packages are produced by the release workflow. See [RELEASE.md](
 - **Verifies.** Duplicates are matched by size, then content hash, then byte by byte.
 - **Protects.** System and program folders cannot be selected. Every file is checked again right before it moves, and one
   copy of each duplicate always stays.
+- **Moves whole folders safely.** A folder is read again right before it moves. If anything in it changed, it stays.
 - **Keeps quiet.** No account, no telemetry, no uploads.
 
 ## Build from source

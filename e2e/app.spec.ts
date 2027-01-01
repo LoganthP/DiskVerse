@@ -153,7 +153,7 @@ test('large files filter and sort real results', async ({ rig, page }) => {
   await rig.scan();
   await rig.open();
   await rig.nav('Large Files');
-  const rows = page.getByRole('listbox', { name: 'Files' }).getByRole('option');
+  const rows = page.getByRole('grid', { name: 'Files' }).getByRole('row');
   await expect(rows).toHaveCount(3);
   await expect(rows.first()).toContainText('film.mp4');
   await page.getByLabel('Which files').selectOption('custom');
@@ -186,7 +186,7 @@ test('duplicates: search, review, trash, history and restart', async ({ rig, pag
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('Verified duplicate, another copy stays');
   expect(fs.existsSync(extra)).toBe(true);
-  await dialog.getByRole('button', { name: /^Move 1 to/ }).click();
+  await dialog.getByRole('button', { name: /^Move to/ }).click();
   await expect(page.getByTestId('cleanup-report')).toContainText('1 file');
   await expect(page.getByTestId('cleanup-report')).toContainText('until you empty it');
   // Checked on disk, not in the interface.
@@ -202,9 +202,9 @@ test('duplicates: search, review, trash, history and restart', async ({ rig, pag
   await rig.open();
   await rig.nav('History');
   await page.getByRole('button', { name: 'Cleanups' }).click();
-  await expect(page.getByTestId('cleanup-log')).toContainText('1 of 1 file moved');
+  await expect(page.getByTestId('cleanup-log')).toContainText('1 of 1 item moved');
   await rig.nav('Storage Universe');
-  await expect(page.getByText('1 file moved to the trash since this scan')).toBeVisible();
+  await expect(page.getByText(/1 file moved to the Trash since this scan/)).toBeVisible();
 });
 
 test('planner explains, queues, blocks changed files and respects protection', async ({ rig, page }) => {
@@ -215,8 +215,8 @@ test('planner explains, queues, blocks changed files and respects protection', a
   await rig.open();
   await rig.nav('Smart Cleanup Planner');
   await expect(page.getByTestId('planner-totals')).toContainText('Protected files that matched');
-  const list = page.getByRole('listbox', { name: 'Cleanup candidates' });
-  await expect(list.getByRole('option')).toHaveCount(1);
+  const list = page.getByRole('grid', { name: 'Cleanup candidates' });
+  await expect(list.getByRole('row')).toHaveCount(1);
   await expect(list).toContainText('Large file: 8.0 MB');
   await list.getByText('film.mp4').click();
   // The file arrived on this disk just now, so its old date must not make it look unused.
@@ -225,17 +225,17 @@ test('planner explains, queues, blocks changed files and respects protection', a
   // Candidate -> its place on the map -> back
   await page.getByRole('button', { name: 'Show on map' }).click();
   await expect(page.getByTestId('inspector').getByRole('heading', { name: 'film.mp4' })).toBeVisible();
-  await page.getByTestId('inspector').getByRole('button', { name: 'Clean up' }).click();
+  await page.getByTestId('inspector').getByRole('button', { name: 'Add to review' }).click();
   await rig.nav('Smart Cleanup Planner');
   await page.getByRole('button', { name: 'In review (1)' }).click();
   fs.appendFileSync(film, 'new work');
-  await page.getByRole('button', { name: 'Review 1 and move' }).click();
+  await page.getByRole('button', { name: /^Move 1 to/ }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('Changed since you reviewed it');
   await expect(dialog.getByRole('button', { name: /^Move 0/ })).toBeDisabled();
   await dialog.getByRole('button', { name: 'Use current version' }).click();
-  await expect(dialog.getByRole('button', { name: /^Move 1/ })).toBeEnabled();
-  await dialog.getByRole('button', { name: 'Keep files' }).click();
+  await expect(dialog.getByRole('button', { name: 'Move to Trash' })).toBeEnabled();
+  await dialog.getByRole('button', { name: /^Keep (it|everything)/ }).click();
   expect(fs.existsSync(film)).toBe(true);
 });
 
@@ -252,15 +252,15 @@ test('time machine shows what changed and opens it in the map', async ({ rig, pa
   const sum = page.getByTestId('diff-summary');
   await expect(sum).toContainText('+5.0 MB');
   await expect(sum).toContainText('10.0 MB to 15.0 MB');
-  await expect(page.getByTestId('growth-map').getByRole('button', { name: /Stable: No change/ })).toBeVisible();
-  await page.getByTestId('growth-map').getByRole('button', { name: /Projects: \+5\.0 MB/ }).click();
-  await expect(page.getByTestId('growth-map').getByRole('button', { name: /app: \+5\.0 MB/ })).toBeVisible();
+  await expect(page.getByTestId('growth-map').getByRole('button', { name: /Stable No change/ })).toBeVisible();
+  await page.getByTestId('growth-map').getByRole('button', { name: /Projects \+5\.0 MB/ }).click();
+  await expect(page.getByTestId('growth-map').getByRole('button', { name: /app \+5\.0 MB/ })).toBeVisible();
   await page.getByRole('button', { name: 'Files', exact: true }).click();
-  await expect(page.getByRole('listbox', { name: 'Files' })).toContainText('build.bin');
+  await expect(page.getByRole('list', { name: 'Files' })).toContainText('build.bin');
   await page.getByRole('button', { name: 'Answers' }).click();
   await expect(page.getByRole('region', { name: 'Answers' })).toContainText('Most of it is in Projects / app');
   await page.getByRole('button', { name: 'Folders', exact: true }).click();
-  await page.getByRole('listbox', { name: 'Folders' }).getByRole('button', { name: /Projects \/ app/ }).click();
+  await page.getByRole('list', { name: 'Folders' }).getByRole('button', { name: /Projects \/ app/ }).click();
   await expect(page.getByTestId('change-panel')).toContainText('+5.0 MB');
   await page.getByRole('button', { name: 'Show on the map' }).click();
   await expect(page.getByRole('navigation', { name: 'Folder path' })).toContainText('app');
@@ -268,7 +268,7 @@ test('time machine shows what changed and opens it in the map', async ({ rig, pa
   await rig.nav('Storage Time Machine');
   await page.getByRole('button', { name: 'Files', exact: true }).click();
   await page.getByRole('button', { name: 'Removed', exact: true }).click();
-  await page.getByRole('listbox', { name: 'Files' }).getByRole('button', { name: /old\.bin/ }).click();
+  await page.getByRole('list', { name: 'Files' }).getByRole('button', { name: /old\.bin/ }).click();
   await expect(page.getByTestId('change-panel')).toContainText('Removed');
   await page.getByRole('button', { name: 'Show in the older scan' }).click();
   await expect(page.getByTestId('inspector')).toContainText('No longer at this location');

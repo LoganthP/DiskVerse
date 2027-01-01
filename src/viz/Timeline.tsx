@@ -77,10 +77,10 @@ export function Timeline({ list, metric, pair, onPick, close = false }: { list: 
           {g.pts.map((p, i) => {
             const n = pair ? pair.indexOf(p.s.id) : -1;
             return (
-              <g key={p.s.id} role="button" tabIndex={0} aria-label={`${dateTime(p.s.started)}: ${bytes(sizeOf(p.s, metric))}${n >= 0 ? ', selected' : ''}`}
+              <g key={p.s.id} role="button" tabIndex={0} aria-label={`${dateTime(p.s.started)}: ${bytes(sizeOf(p.s, metric))}${n >= 0 ? `, selected, ${n + 1}` : ''}`}
                 onFocus={() => setHover(i)} onBlur={() => setHover(null)} onKeyDown={(e) => e.key === 'Enter' && onPick(p.s.id)} style={{ cursor: 'pointer' }}>
                 <circle cx={p.x} cy={p.y} r={n >= 0 ? 8 : i === hover ? 6 : g.pts.length > 60 ? 2.5 : 4.5} fill={n >= 0 ? 'var(--solid)' : 'var(--panel-solid)'} stroke="var(--solid)" strokeWidth={2} />
-                {n >= 0 && <text x={p.x} y={p.y + 0.5} textAnchor="middle" dominantBaseline="middle" fontSize={10} fontWeight={700} fill="var(--onsolid)">{n + 1}</text>}
+                {n >= 0 && <text aria-hidden x={p.x} y={p.y + 0.5} textAnchor="middle" dominantBaseline="middle" fontSize={10} fontWeight={700} fill="var(--onsolid)">{n + 1}</text>}
               </g>
             );
           })}

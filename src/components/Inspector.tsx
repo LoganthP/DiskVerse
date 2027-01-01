@@ -1,9 +1,9 @@
-import { Copy, Eye, EyeOff, File, Folder, FolderOpen, FolderSearch, ListPlus, PackageOpen, ShieldAlert, ShieldCheck, SquareArrowOutUpRight, X } from 'lucide-react';
+import { Copy, Eye, EyeOff, File, Folder, FolderOpen, FolderSearch, ListChecks, ListPlus, PackageOpen, ShieldAlert, ShieldCheck, SquareArrowOutUpRight, Trash2, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { LABEL } from '../lib/colors';
 import { bytes, count, datable, dateTime, extension, fileDateTime, key, parent, percent, plural, rootName, sizeOf } from '../lib/format';
 import { useQuery } from '../lib/hooks';
-import { absolute, addToCleanup, copy, exclude, go, navigate, open, preview, reveal, showInUniverse, useMetric, useSnapshot, useStore } from '../lib/store';
+import { absolute, addToCleanup, copy, exclude, go, moveToBin, navigate, open, openReview, preview, reveal, showInUniverse, useMetric, useSnapshot, useStore } from '../lib/store';
 import { ATTR, type Dates, type Inspection, type Path } from '../lib/types';
 import { Banner, Button, CategoryBar, Dot, Failed, Side, Skeleton } from './ui';
 
@@ -68,12 +68,39 @@ export function Inspector({ at, onClose }: { at: Path | null; onClose?: () => vo
   );
 }
 
+/** What can be done with one file or folder, always in the same places. */
+function ItemActions({ d }: { d: Inspection }) {
+  const { item, queued } = d;
+  const root = !item.path.length;
+  const bin = useStore((s) => s.boot?.trash ?? 'Trash');
+  const openHere = useStore((s) => s.view === 'universe' && key(s.path) === key(item.path));
+  const away = d.liveState === 'offline';
+  const gone = d.liveState === 'missing';
+  const safe = d.level === 'protected' ? `Protected from cleanup. ${d.levelReason ?? ''}` : away ? 'The drive is not connected' : gone ? 'No longer at this location' : null;
+  const what = item.isDir ? 'this folder and everything in it' : 'this file';
+  return (
+    <div className="grid grid-cols-2 gap-2" role="group" aria-label="Actions" data-testid="item-actions">
+      {item.isDir
+        ? <Button icon={<FolderSearch size={14} />} disabled={openHere} title={openHere ? 'This folder is open on the map' : 'Open on the map'} onClick={() => (useStore.getState().view === 'universe' ? navigate(item.path) : showInUniverse(item.path, true))}>Explore</Button>
+        : <Button icon={<Eye size={14} />} disabled={away || gone} title="Look inside without opening another program (Space)" onClick={() => preview(item.path)}>Preview</Button>}
+      <Button icon={<SquareArrowOutUpRight size={14} />} disabled={away || gone} title={item.isDir ? 'Open in the file manager' : 'Open with its usual program'} onClick={() => open(item.path)}>Open</Button>
+      <Button icon={<FolderOpen size={14} />} disabled={away || gone} title="Show in the file manager" onClick={() => reveal(item.path)}>Show</Button>
+      <Button icon={<Copy size={14} />} title="Copy the full path" onClick={() => copy(absolute(item.path))}>Copy path</Button>
+      {!root && <>
+        <Button icon={<EyeOff size={14} />} title="Leave it out of future scans and suggestions. Nothing is moved" onClick={() => exclude(item.path)}>Skip</Button>
+        {queued
+          ? <Button icon={<ListChecks size={14} />} aria-pressed title={queued === 'self' ? 'Waiting in your review list. Click to see it there' : 'A folder around it is in your review list. Click to see it'} onClick={() => openReview(item.path)}>Already added</Button>
+          : <Button icon={<ListPlus size={14} />} disabled={!!safe} title={safe ?? 'Put it on your review list to decide later. Nothing is moved'} onClick={() => addToCleanup([item.path], 'manual')}>Add to review</Button>}
+        <Button kind="danger" className="col-span-2" icon={<Trash2 size={14} />} disabled={!!safe} title={safe ?? `Move ${what} to the ${bin}. You confirm it first`} onClick={() => moveToBin([item.path])}>Move to {bin}</Button>
+      </>}
+    </div>
+  );
+}
+
 function Details({ d, total }: { d: Inspection; total: { allocated: number; logical: number } }) {
   const metric = useMetric();
   const { item } = d;
   const root = !item.path.length;
-  const openHere = useStore((s) => s.view === 'universe' && key(s.path) === key(item.path));
-  const away = d.liveState === 'offline';
   const flags = FLAGS.filter(([b]) => item.attrs & b).map(([, t]) => t);
   const unread = item.attrs & ATTR.unread;
   const note = !item.isDir && trustNote(d.dates);
@@ -91,15 +118,7 @@ function Details({ d, total }: { d: Inspection; total: { allocated: number; logi
         {!root && !unread && <span className="num text-soft">{percent(sizeOf(item, metric), sizeOf(total, metric))} of the scan</span>}
       </div>
 
-      <div className="grid grid-cols-2 gap-1.5">
-        {item.isDir && !root && !openHere && <Button icon={<FolderSearch size={14} />} onClick={() => (useStore.getState().view === 'universe' ? navigate(item.path) : showInUniverse(item.path, true))}>Explore</Button>}
-        {!item.isDir && <Button icon={<Eye size={14} />} disabled={away} title="Look inside without opening another program (Space)" onClick={() => preview(item.path)}>Preview</Button>}
-        <Button icon={<SquareArrowOutUpRight size={14} />} disabled={away} onClick={() => open(item.path)}>Open</Button>
-        <Button icon={<FolderOpen size={14} />} title="Show in the file manager" disabled={away} onClick={() => reveal(item.path)}>Show</Button>
-        <Button icon={<Copy size={14} />} onClick={() => copy(absolute(item.path))}>Copy path</Button>
-        {!item.isDir && <Button icon={<ListPlus size={14} />} disabled={away || d.level === 'protected'} title={d.level === 'protected' ? 'Protected from cleanup' : 'Add to cleanup review. Nothing is moved yet'} onClick={() => addToCleanup([item.path], 'manual')}>Clean up</Button>}
-        {!root && <Button icon={<EyeOff size={14} />} title="Leave out of future scans" onClick={() => exclude(item.path)}>Skip</Button>}
-      </div>
+      <ItemActions d={d} />
 
       <Rows rows={item.isDir ? [
         ['File sizes', bytes(item.logical)],

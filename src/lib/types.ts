@@ -39,6 +39,8 @@ export interface Snapshot {
   started: number; finished: number | null; durationMs: number; logical: number; allocated: number;
   hardlinkShared: number; files: number; dirs: number; links: number; unread: number; osUsed: number | null;
   cats: CatStat[]; largest: { name: string; logical: number; allocated: number; files: number }[]; hot: HotFolder[];
+  /** What the scan measured. The fields above leave out what was moved to the Recycle Bin since. */
+  scanned: { logical: number; allocated: number; files: number; dirs: number; cats: CatStat[] };
   issueCounts: Record<string, number>; stale: number; error: string | null; duplicates: DupStats | null;
 }
 
@@ -74,6 +76,8 @@ export interface Inspection {
   item: Item; location: string; liveState: 'same' | 'changed' | 'missing' | 'unknown' | 'offline';
   live: { accessed: number; modified: number; logical: number; allocated: number; links: number } | null;
   level: Level; levelReason: string | null; dates: Dates; managed: { name: string; advice: string } | null;
+  /** In the cleanup review: itself, inside a folder that is, or not at all. */
+  queued: 'self' | 'parent' | null;
   children?: { files: number; folders: number }; cats?: CatStat[]; largest?: Item[];
   duplicate?: { state: 'notChecked' | 'unique' | 'verified'; group?: number; others?: string[] };
 }
@@ -106,6 +110,8 @@ export interface Diff {
     added: Tally; removed: Tally; modified: Tally; moved: Tally; unknown: Tally; dirsAdded: number; dirsRemoved: number;
     addedFiles: FileChange[]; removedFiles: FileChange[]; modifiedFiles: FileChange[]; movedFiles: FileChange[];
     unknownPlaces: FolderChange[]; newFolders: FolderChange[]; removedFolders: FolderChange[];
+    /** Growing folders that do not contain each other. */
+    distinct: FolderChange[];
     growing: FolderChange[]; shrinking: FolderChange[];
     cats: { cat: Category; before: CatStat; after: CatStat }[]; driver: FolderChange | null; movesChecked: boolean;
   };
@@ -143,29 +149,30 @@ export interface Performance {
   cleanup: { files: number; durationMs: number } | null;
 }
 export interface QueueItem {
-  path: Path; logical: number; allocated: number; modified: number; cat: Category; source: string; added: number;
+  path: Path; isDir: boolean; files: number; dirs: number; logical: number; allocated: number; modified: number; cat: Category; source: string; added: number;
   level: Level; levelReason: string | null;
 }
 export interface CleanupPlanItem {
-  path: Path; location: string; logical: number; allocated: number; modified: number;
+  path: Path; isDir: boolean; files: number; dirs: number; links: number; freed: number; location: string; logical: number; allocated: number; modified: number;
   state: 'ready' | 'changed' | 'missing' | 'protected' | 'lastCopy' | 'unavailable' | 'locked' | 'noBin';
   note: string | null; level: Level; shared: boolean; duplicate: boolean;
 }
 export interface CleanupPlan {
-  token: string; snapshotId: number; root: string; items: CleanupPlanItem[]; ready: number; blocked: number;
+  token: string; snapshotId: number; root: string; items: CleanupPlanItem[]; inside: number; files: number; folders: number; ready: number; blocked: number;
   logical: number; allocated: number; caution: number; destination: string; freeNow: number | null;
   volume: Volume | null; binNote: string | null;
   bin: { available: boolean; reason: 'removable' | 'network' | 'optical' | 'readOnly' | 'turnedOff' | 'noAccess' | null; maxFile: number | null };
 }
-export interface CleanupItem { path: Path; logical: number; allocated: number; moved: boolean; error: string | null }
+export interface CleanupItem { path: Path; isDir: boolean; files: number; dirs: number; logical: number; allocated: number; moved: boolean; error: string | null }
 export interface CleanupReport {
-  opId: number; snapshotId: number; moved: number; failed: number; logical: number; allocated: number;
+  opId: number; snapshotId: number; moved: number; failed: number; files: number; folders: number; logical: number; allocated: number;
   items: CleanupItem[]; freeBefore: number | null; freeAfter: number | null; destination: string;
 }
+export interface Measure { items: number; inside: number; folders: number; files: number; logical: number; allocated: number }
 export interface CleanupOp {
   id: number; snapshotId: number | null; root: string; started: number; finished: number | null;
   status: 'running' | 'done' | 'partial' | 'failed' | 'interrupted';
-  selected: number; moved: number; failed: number; logical: number; allocated: number;
+  selected: number; moved: number; failed: number; files: number; logical: number; allocated: number;
   freeBefore: number | null; freeAfter: number | null;
 }
 export interface Monitor {
@@ -240,6 +247,8 @@ export interface Commands {
   queueRemove: [{ snapshot: number; paths: Path[] }, null];
   queueReview: [At, null];
   queue: [{ snapshot: number }, QueueItem[]];
+  measure: [{ snapshot: number; paths: Path[] }, Measure];
+  cleanupCancel: [void, null];
   cleanupPrepare: [{ snapshot: number; paths: Path[] }, CleanupPlan];
   cleanupExecute: [{ token: string; acknowledgeCaution: boolean }, CleanupReport];
   cleanupHistory: [void, CleanupOp[]];

@@ -207,7 +207,7 @@ pub enum Request {
         snapshot: i64,
         paths: Vec<Segments>,
     },
-    /// Accepts the file's current state after the user reviewed a change.
+    /// Accepts the current state of a file or folder after the user reviewed a change.
     QueueReview {
         snapshot: i64,
         path: Segments,
@@ -215,10 +215,17 @@ pub enum Request {
     Queue {
         snapshot: i64,
     },
+    /// Totals of a selection as scanned, counting nothing twice.
+    Measure {
+        snapshot: i64,
+        paths: Vec<Segments>,
+    },
     CleanupPrepare {
         snapshot: i64,
         paths: Vec<Segments>,
     },
+    /// Stops the checks of an unfinished `CleanupPrepare`.
+    CleanupCancel,
     CleanupExecute {
         token: String,
         acknowledge_caution: bool,
@@ -259,6 +266,10 @@ impl Request {
                 | Request::Duplicates { .. }
         )
     }
+    /// Changes only the review list, which no cached answer but the planner's depends on.
+    pub fn review_only(&self) -> bool {
+        matches!(self, Request::QueueAdd { .. } | Request::QueueRemove { .. } | Request::QueueReview { .. })
+    }
     /// Reads that leave every cached answer valid.
     pub fn read_only(&self) -> bool {
         self.cacheable()
@@ -281,7 +292,9 @@ impl Request {
                     | Request::DuplicatesState
                     | Request::DuplicatesPause { .. }
                     | Request::Queue { .. }
+                    | Request::Measure { .. }
                     | Request::CleanupPrepare { .. }
+                    | Request::CleanupCancel
                     | Request::CleanupHistory
                     | Request::CleanupItems { .. }
                     | Request::Monitors

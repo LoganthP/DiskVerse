@@ -57,6 +57,16 @@ export function duration(ms: number): string {
 }
 
 export const key = (p: Path) => p.join('/');
+/** Every item once; what lies inside another item of the list is part of that one. */
+export function outermost<T extends { path: Path }>(items: T[]): T[] {
+  const all = new Set(items.map((i) => key(i.path)));
+  return items.filter((i) => !i.path.some((_, n) => n > 0 && all.has(key(i.path.slice(0, n)))));
+}
+/** "3 files", "a folder", "2 folders and 1 file" */
+export function itemsText(files: number, folders: number): string {
+  if (!folders) return plural(files, 'file');
+  return files ? `${plural(folders, 'folder')} and ${plural(files, 'file')}` : plural(folders, 'folder');
+}
 export const parent = (p: Path) => p.slice(0, -1);
 export const extension = (name: string) => {
   const i = name.lastIndexOf('.');

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { List } from '../components/List';
+import { Line, List } from '../components/List';
 import { Button, Dot, Empty, Failed, PathText, Skeleton, SkeletonRows } from '../components/ui';
 import { CATS, LABEL, LEGEND, palette } from '../lib/colors';
 import { bytes, count, date, percent, plural, sizeOf } from '../lib/format';
@@ -111,12 +111,12 @@ export function Ages({ snap }: { snap: Snapshot }) {
             <span className="ml-auto"><Button onClick={() => { useStore.setState({ tint: 'age', mode: 'treemap', cats, view: 'universe' }); }}>Colour the map by age</Button></span></div>
           {files.error ? <Failed message={files.error} /> : !files.data ? <SkeletonRows rows={5} /> : (
             <List fit items={files.data.items} height={34} label="Files of this period" render={(f) => (
-              <div role="option" tabIndex={0} aria-selected={false} className="row h-[33px] cursor-default gap-3 px-2.5" onDoubleClick={() => locate(f.path)} onKeyDown={(e) => e.key === 'Enter' && locate(f.path)}>
+              <Line tabIndex={0} aria-selected={false} className="row h-[33px] cursor-default gap-3 px-2.5" onDoubleClick={() => locate(f.path)} onKeyDown={(e) => e.key === 'Enter' && locate(f.path)}>
                 <span className="flex min-w-0 flex-1 items-center gap-2"><Dot cat={f.cat} /><span className="truncate font-medium" title={f.name}>{f.name}</span></span>
                 <PathText path={f.path.slice(0, -1)} className="w-[36%] text-dim" />
                 <span className="num w-[150px] truncate text-soft" title={f.trust === 'carriedOver' ? `The file itself says ${date(f.modified)}` : undefined}>{f.trust === 'unreliable' ? 'No reliable date' : f.trust === 'carriedOver' ? `Here since ${date(f.since)}` : date(f.since)}</span>
                 <span className="num w-[84px] text-right font-medium">{bytes(sizeOf(f, metric))}</span><Actions path={f.path} />
-              </div>
+              </Line>
             )} />
           )}
         </section>

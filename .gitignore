@@ -8,3 +8,5 @@ release/
 *.log
 .DS_Store
 *.key
+# Written by the release workflow, never by hand
+website/public/release.json

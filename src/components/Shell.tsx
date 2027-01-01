@@ -6,7 +6,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { ago, bytes, count, dateTime, duration, plural, rootName, scanName } from '../lib/format';
 import { attempt, connected, dismiss, finished, go, selectSnapshot, useSnapshot, useStore, type View } from '../lib/store';
 import { call, isDesktop } from '../lib/transport';
-import { prefetch } from '../lib/hooks';
+import { prefetch, useQuery } from '../lib/hooks';
 import { Logo } from './Logo';
 import { Button, Kbd } from './ui';
 
@@ -14,8 +14,8 @@ export const VIEWS: { id: View; label: string; short: string; icon: ReactNode }[
   { id: 'command', label: 'Command Center', short: 'Center', icon: <Gauge size={19} /> },
   { id: 'universe', label: 'Storage Universe', short: 'Universe', icon: <Orbit size={19} /> },
   { id: 'large', label: 'Large Files', short: 'Large', icon: <Files size={19} /> },
-  { id: 'duplicates', label: 'Duplicate Finder', short: 'Duplicates', icon: <Restore size={19} /> },
-  { id: 'intelligence', label: 'Intelligence', short: 'Insights', icon: <Lightbulb size={19} /> },
+  { id: 'duplicates', label: 'Duplicate Finder', short: 'Duplicate', icon: <Restore size={19} /> },
+  { id: 'intelligence', label: 'Intelligence', short: 'Intelligence', icon: <Lightbulb size={19} /> },
   { id: 'timemachine', label: 'Storage Time Machine', short: 'Time', icon: <FolderClock size={19} /> },
   { id: 'planner', label: 'Smart Cleanup Planner', short: 'Cleanup', icon: <Sparkles size={19} /> },
   { id: 'history', label: 'History', short: 'History', icon: <Clock size={19} /> },
@@ -97,15 +97,16 @@ export function TitleBar() {
 export function Rail() {
   const view = useStore((s) => s.view);
   const current = useStore((s) => s.current);
+  const waiting = useQuery('queue', current ? { snapshot: current } : null, true).data?.length ?? 0;
   return (
     <nav aria-label="Main" className="flex w-[76px] shrink-0 flex-col items-center gap-[3px] pt-1 pb-3 pl-2">
       {RAIL.map((v) => (
         <button
-          key={v.id} type="button" aria-current={view === v.id ? 'page' : undefined} title={`${v.label} (Ctrl+${(VIEWS.indexOf(v) + 1) % 10})`} aria-label={v.label} onClick={() => go(v.id)} onPointerEnter={() => current && EARLY[v.id]?.({ snapshot: current })}
+          key={v.id} type="button" aria-current={view === v.id ? 'page' : undefined} title={`${v.label} (Ctrl+${(VIEWS.indexOf(v) + 1) % 10})`} aria-label={v.id === 'planner' && waiting ? `${v.label}, ${count(waiting)} in review` : v.label} onClick={() => go(v.id)} onPointerEnter={() => current && EARLY[v.id]?.({ snapshot: current })}
           className={`relative flex h-[min(52px,calc((100vh-70px)/10-3px))] w-[64px] flex-col items-center justify-center gap-[3px] rounded-[11px] text-dim hover:text-text aria-[current]:text-text ${v.id === 'settings' ? 'mt-auto' : ''}`}
         >
           {view === v.id && <motion.span layoutId="rail" className="glass absolute inset-0" style={{ borderRadius: 11 }} transition={{ duration: 0.22, ease: [0.2, 0.8, 0.2, 1] }} />}
-          <span className="relative">{v.icon}</span><span className="relative text-[11px] font-medium">{v.short}</span>
+          <span className="relative">{v.icon}{v.id === 'planner' && waiting > 0 && <span aria-hidden className="num absolute -top-1.5 left-3 min-w-[16px] rounded-full bg-solid px-1 text-center text-[10px] leading-[16px] font-semibold text-onsolid before:content-[attr(data-n)]" data-testid="review-count" data-n={waiting > 99 ? '99+' : waiting} />}</span><span className="relative text-[11px] font-medium">{v.short}</span>
         </button>
       ))}
     </nav>

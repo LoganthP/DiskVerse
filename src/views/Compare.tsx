@@ -1,6 +1,6 @@
 import { ArrowLeftRight, ArrowUp, Columns2, Folder, FolderSearch } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { List } from '../components/List';
+import { Line, List } from '../components/List';
 import { Banner, Button, CategoryBar, Dot, Empty, Failed, Link, Modal, Page, Panel, Presence, Segmented, Skeleton, SkeletonRows } from '../components/ui';
 import { ago, bytes, count, dateTime, delta, key, parent, plural, scanName, sizeOf } from '../lib/format';
 import { useDebounced, useQuery } from '../lib/hooks';
@@ -110,13 +110,13 @@ function Result({ a, b }: { a: Side2; b: Side2 }) {
             const rel = [...at, x.name];
             const openIt = () => (x.isDir && x.state !== 'removed' && x.state !== 'added' ? setAt(rel) : visit(x.state === 'added' ? b : a, rel));
             return (
-              <div role="option" tabIndex={0} aria-selected={hot === key(rel)} data-state={x.state} title={x.isDir ? 'Double click to open on both sides' : 'Double click to show it on the map'} className="row h-[33px] cursor-default gap-3 px-2.5"
+              <Line tabIndex={0} aria-selected={hot === key(rel)} data-state={x.state} title={x.isDir ? 'Double click to open on both sides' : 'Double click to show it on the map'} className="row h-[33px] cursor-default gap-3 px-2.5"
                 onClick={() => setHot(hot === key(rel) ? null : key(rel))} onDoubleClick={openIt} onKeyDown={(e) => e.key === 'Enter' && openIt()}>
                 <span className="flex min-w-0 flex-1 items-center gap-2"><Dot cat={x.cat} /><span className={`truncate ${x.isDir ? 'font-medium' : ''}`}>{x.name}{x.isDir && <span className="text-dim"> /</span>}</span></span>
                 <span className="w-[96px] text-soft">{WORD[x.state]}</span>
                 <span className="num w-[92px] text-right">{x.state === 'added' ? '–' : bytes(l)}</span><span className="num w-[92px] text-right">{x.state === 'removed' ? '–' : bytes(r)}</span>
                 <span className="num w-[92px] text-right text-soft">{r === l ? '–' : delta(r - l)}</span>
-              </div>
+              </Line>
             );
           }} /></div>
         )}
@@ -173,8 +173,8 @@ function Choose({ start, onClose, onPick }: { start: Side2; onClose: () => void;
         </div>
         <div className="flex h-[300px] rounded-[10px] border border-line p-1">
           {error ? <Failed message={error} /> : !dirs ? <SkeletonRows /> : !dirs.length ? <Empty title="No folders here">Use this one, or go back up.</Empty> : (
-            <List items={dirs} height={34} label="Folders" render={(i) => (
-              <button type="button" role="option" aria-selected={false} className="row h-[33px] w-full gap-2 px-2.5 text-left" onClick={() => setAt({ ...at, path: i.path })}><Folder size={15} className="shrink-0 text-soft" /><span className="min-w-0 flex-1 truncate">{i.name}</span><span className="num text-soft">{bytes(sizeOf(i, metric))}</span></button>
+            <List plain items={dirs} height={34} label="Folders" render={(i) => (
+              <button type="button" className="row h-[33px] w-full gap-2 px-2.5 text-left" onClick={() => setAt({ ...at, path: i.path })}><Folder size={15} className="shrink-0 text-soft" /><span className="min-w-0 flex-1 truncate">{i.name}</span><span className="num text-soft">{bytes(sizeOf(i, metric))}</span></button>
             )} />
           )}
         </div>

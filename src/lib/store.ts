@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { bytes, key, parent, plural, setUnits } from './format';
+import { bytes, count, key, parent, plural, setUnits } from './format';
 import { untilPaint } from './perf';
 import { call, EngineError, isDesktop, listen, notify } from './transport';
 import type {
@@ -93,6 +93,8 @@ export const useStore = create<State>(() => ({
 const { getState: get, setState: set } = useStore;
 
 export const finished = (s: Snapshot) => s.status === 'complete' || s.status === 'partial';
+/** A scan with the totals it measured, for lists that compare scans with each other. */
+export const asScanned = (s: Snapshot): Snapshot => ({ ...s, ...s.scanned });
 export const useSnapshot = () => useStore((s) => s.snapshots.find((x) => x.id === s.current) ?? null);
 export const useMetric = (): Metric => useStore((s) => s.settings.metric);
 
@@ -143,11 +145,11 @@ export async function refreshVolumes() {
   }
 }
 
-export async function refreshSnapshots(select?: number) {
+export async function refreshSnapshots(select?: number, recheck = false) {
   const snapshots = await call('snapshots');
   const wanted = select ?? get().current;
   const current = snapshots.some((x) => x.id === wanted && finished(x)) ? wanted : (snapshots.find(finished)?.id ?? null);
-  await moveTo(current, snapshots);
+  await moveTo(current, snapshots, recheck);
 }
 const home = { path: [], back: [], forward: [], selected: null, marked: [], recent: [], cats: [] };
 const lineageOf = (l: Snapshot[], id: number | null) => l.find((x) => x.id === id)?.lineage ?? '';
@@ -156,13 +158,14 @@ let turn = 0;
 /**
  * The only way the shown scan changes. Another scan of the same place keeps the folder and the
  * selection if they still exist. Another drive never inherits a selection: it opens where the
- * user last was on it.
+ * user last was on it. `recheck` also tests the open folder and the selection when the scan stays
+ * the same, because files were moved.
  */
-async function moveTo(id: number | null, snapshots: Snapshot[]) {
+async function moveTo(id: number | null, snapshots: Snapshot[], recheck = false) {
   const mine = ++turn;
   const s = get();
   const revision = snapshots === s.snapshots ? s.revision : s.revision + 1;
-  if (id === s.current || id === null) return set(id === null ? { snapshots, current: null, revision, ...home } : { snapshots, revision });
+  if ((id === s.current && !recheck) || id === null) return set(id === null ? { snapshots, current: null, revision, ...home } : { snapshots, revision });
   const [from, to] = [lineageOf(s.snapshots, s.current) || lineageOf(snapshots, s.current), lineageOf(snapshots, id)];
   const same = from === to;
   const trips = from ? { ...s.trips, [from]: { path: s.path, back: s.back, forward: s.forward, recent: s.recent } } : s.trips;
@@ -183,6 +186,7 @@ async function moveTo(id: number | null, snapshots: Snapshot[]) {
   set({
     snapshots, revision, trips, current: id, path, back: want.back.filter(ok), forward: want.forward.filter(ok), recent: want.recent.filter(ok),
     selected: stayed && want.selected && ok(want.selected) ? want.selected : null, marked: stayed ? want.marked.filter(ok) : [],
+    ...(recheck ? { preview: null, compare: null } : {}),
     ...(same ? {} : { cats: [], preview: null, dupGroup: null, diffPair: null, plannerFocus: null, largeFilter: null, compare: null, cleanup: null }),
   });
 }
@@ -232,7 +236,7 @@ async function onEvent(e: EngineEvent) {
       break;
     case 'cleanupFinished':
       set({ cleaning: null });
-      await refreshSnapshots();
+      await refreshSnapshots(undefined, true);
       refreshVolumes();
       break;
     case 'volumes': {
@@ -361,9 +365,20 @@ export async function addToCleanup(paths: Path[], source: string) {
   if (!r) return;
   set((s) => ({ revision: s.revision + 1 }));
   if (r.added) {
-    toast('ok', `${plural(r.added, 'file')} added to cleanup review`, { label: 'Review', run: () => go('planner') });
-  } else if (!r.refused.length) toast('info', 'Already in cleanup review');
+    const what = r.added === 1 ? `“${paths.length === 1 ? paths[0].at(-1) : '1 item'}”` : plural(r.added, 'item');
+    toast('ok', `${what} added to review. Nothing was moved.`, { label: 'Open review', run: () => openReview(paths[0]) });
+  } else if (!r.refused.length) toast('info', paths.length === 1 ? 'Already in review' : 'All of them are already in review', { label: 'Open review', run: () => openReview(paths[0]) });
   if (r.refused.length) toast('error', `${plural(r.refused.length, 'item')} not added. ${r.refused[0].reason}`);
+}
+
+/** Shows the review list with one entry highlighted. */
+export function openReview(path: Path | null = null) {
+  set({ plannerFocus: path ?? [] });
+  go('planner');
+}
+/** Opens the last check before something moves. Nothing happens until it is confirmed there. */
+export function moveToBin(paths: Path[]) {
+  if (paths.length) set({ cleanup: paths });
 }
 
 export const reveal = (path: Path) => attempt(() => call('reveal', { snapshot: get().current!, path }));
@@ -376,9 +391,9 @@ export async function exclude(path: Path) {
     toast('ok', `Future scans will skip ${path.at(-1)}`, { label: 'Settings', run: () => go('settings') });
   }
 }
-export async function copy(text: string) {
+export async function copy(text: string, n = 1) {
   await navigator.clipboard.writeText(text).then(
-    () => toast('ok', 'Path copied'),
+    () => toast('ok', n > 1 ? `${count(n)} paths copied` : 'Path copied'),
     () => toast('error', 'The clipboard is not available'),
   );
 }

@@ -1,0 +1,19 @@
+<section class="dups" id="duplicates" aria-labelledby="dups-title">
+  <div class="wrap">
+    <div class="dups-text">
+      <h2 id="dups-title">The same file, proven byte by byte</h2>
+      <p>A matching name or size is only a hint. DiskVerse narrows the candidates down in four checks, and calls files duplicates only when every byte agrees.</p>
+      <ol class="checks" id="checks">
+        <li><button type="button" data-check="0"><strong>Same size</strong><span>Different sizes cannot be equal. Nothing is read yet.</span></button></li>
+        <li><button type="button" data-check="1"><strong>Same start and end</strong><span>A small sample rules out most of the rest.</span></button></li>
+        <li><button type="button" data-check="2"><strong>Same full content</strong><span>The whole file is hashed with BLAKE3.</span></button></li>
+        <li><button type="button" data-check="3"><strong>Compared byte by byte</strong><span>The last word, so a hash is never just trusted.</span></button></li>
+      </ol>
+    </div>
+    <div class="lab">
+      <div class="cards" id="suspects"></div>
+      <div class="bytes"><canvas id="bytes" width="960" height="200" role="img" aria-label="Contents of the files next to each other"></canvas></div>
+      <p class="verdict" id="verdict" aria-live="polite"></p>
+    </div>
+  </div>
+</section>

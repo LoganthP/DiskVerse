@@ -18,6 +18,7 @@ pub mod duplicates;
 pub mod engine;
 pub mod error;
 pub mod export;
+pub mod folder;
 pub mod index;
 pub mod insights;
 pub mod managed;
@@ -33,6 +34,7 @@ pub mod scanner;
 pub mod settings;
 pub mod timemachine;
 pub mod util;
+pub mod view;
 
 pub use diskverse_platform as platform;
 pub use engine::Engine;

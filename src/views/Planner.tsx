@@ -1,14 +1,14 @@
-import { CircleHelp, FolderOpen, ListChecks, Orbit, PackageOpen, ShieldAlert, Sparkles, X } from 'lucide-react';
+import { CircleHelp, Folder, FolderOpen, ListChecks, Orbit, PackageOpen, ShieldAlert, Sparkles, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { List } from '../components/List';
+import { Line, List } from '../components/List';
 import { Banner, Button, Check2, Dot, Empty, Failed, Link, Modal, Page, PathText, Presence, Segmented, Side, Skeleton, SkeletonRows, Stat } from '../components/ui';
 import { LABEL, LEGEND } from '../lib/colors';
-import { ago, bytes, count, fileDate, key, plural, sizeOf, unitStep } from '../lib/format';
+import { ago, bytes, count, fileDate, itemsText, key, outermost, plural, sizeOf, unitStep } from '../lib/format';
 import { useLoad, useQuery, useSticky } from '../lib/hooks';
-import { Rows, Title, trustNote } from '../components/Inspector';
-import { absolute, addToCleanup, attempt, go, reveal, showInUniverse, useMetric, useSnapshot, useStore } from '../lib/store';
+import { Inspector, Rows, Title, trustNote } from '../components/Inspector';
+import { absolute, addToCleanup, attempt, go, openReview, reveal, showInUniverse, toast, useMetric, useSnapshot, useStore } from '../lib/store';
 import { call } from '../lib/transport';
-import type { Candidate, Category, Managed, Planner as PlannerData, QueueItem, ReasonKind, Tally } from '../lib/types';
+import type { Candidate, Category, Managed, Planner as PlannerData, Path, QueueItem, ReasonKind, Tally } from '../lib/types';
 import { Actions, AddIcon, NoScan, togglePaths } from './common';
 
 export const REASON: Record<ReasonKind, string> = {
@@ -28,9 +28,17 @@ export function Planner() {
   const [tab, setTab] = useSticky<'find' | 'managed' | 'queue' | 'done'>('planner.tab', 'find');
   const { data, error } = useQuery('planner', snap ? { snapshot: snap.id } : null);
   const queue = useQuery('queue', snap ? { snapshot: snap.id } : null);
-  useEffect(() => { if (plannerFocus) useStore.setState({ plannerFocus: null }); }, [plannerFocus]);
+  const [shown, setShown] = useState<Path | null>(null);
+  useEffect(() => {
+    if (!plannerFocus) return;
+    setTab('queue');
+    setShown(plannerFocus.length ? plannerFocus : null);
+    useStore.setState({ plannerFocus: null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plannerFocus]);
   if (!snap) return <NoScan />;
   const waiting = queue.data ?? [];
+  const once = outermost(waiting);
   return (
     <Page title="Smart Cleanup Planner" note="Candidates to look at, never a verdict" actions={
       <Segmented label="Planner section" value={tab} onChange={setTab} options={[{ id: 'find', label: 'Opportunities' }, { id: 'managed', label: `Other programs (${data?.managed.length ?? 0})` }, { id: 'queue', label: `In review (${waiting.length})` }, { id: 'done', label: 'Completed' }]} />
@@ -42,7 +50,7 @@ export function Planner() {
             <div className="grid grid-cols-5 gap-4">
               <Stat label="Confirmed" value={bytes(sizeOf(data.confirmed, metric))} sub={data.duplicatesChecked ? `${plural(data.confirmed.count, 'extra copy', 'extra copies')}, byte verified` : <Link onClick={() => go('duplicates')}>Search for duplicates first</Link>} />
               <Stat label="Possible, you decide" value={bytes(sizeOf(data.review, metric))} sub={plural(data.review.count, 'file')} />
-              <Stat label="In review" value={bytes(waiting.reduce((a, q) => a + sizeOf(q, metric), 0))} sub={plural(waiting.length, 'file')} />
+              <Stat label="In review" value={bytes(once.reduce((a, q) => a + sizeOf(q, metric), 0))} sub={waiting.length ? itemsText(waiting.filter((q) => !q.isDir).length, waiting.filter((q) => q.isDir).length) : 'Nothing yet'} />
               <Stat label="Kept by other programs" value={bytes(data.managed.reduce((a, m) => a + sizeOf(m, metric), 0))} sub={data.managed.length ? <Link onClick={() => setTab('managed')}>How to shrink it safely</Link> : 'Nothing large found'} />
               <Stat label="Left alone" value={count(data.protectedSkipped)} sub="Protected files that matched" />
             </div>
@@ -50,7 +58,7 @@ export function Planner() {
           </section>
           {tab === 'find' && <Opportunities all={data.candidates} total={data.totalCandidates} heavy={data.heavyFolders} />}
           {tab === 'managed' && <ManagedList items={data.managed} />}
-          {tab === 'queue' && <Queue items={waiting} />}
+          {tab === 'queue' && <Queue items={waiting} at={shown} onAt={setShown} />}
           {tab === 'done' && <CleanupLog />}
         </>
       )}
@@ -128,7 +136,7 @@ function Opportunities({ all, total, heavy }: { all: Candidate[]; total: number;
           <div className="flex items-center gap-3 px-2.5 py-1 text-dim"><Check2 on={allOn || (chosen.length > 0 && 'mixed')} onChange={() => pick(rows, !allOn)} label="Select all shown" /><span className="w-[38px]">Score</span><span className="flex-1">Candidate</span><span>Size</span><span className="w-[60px]" /></div>
           {!rows.length ? <Empty title="No candidate matches">Clear a filter to see more.</Empty> : (
             <List fit items={rows} height={62} label="Cleanup candidates" render={(c) => (
-              <div role="option" tabIndex={0} aria-selected={seen === c} className="row h-[61px] cursor-default gap-3 px-2.5" onClick={() => setOpen(key(c.path))} onKeyDown={(e) => e.key === 'Enter' && setOpen(key(c.path))}>
+              <Line tabIndex={0} aria-selected={seen === c} className="row h-[61px] cursor-default gap-3 px-2.5" onClick={() => setOpen(key(c.path))} onKeyDown={(e) => e.key === 'Enter' && setOpen(key(c.path))}>
                 <Check2 on={picked.has(key(c.path))} onChange={() => pick([c], !picked.has(key(c.path)))} label={`Select ${c.name}`} />
                 <span className="num w-[38px] text-[15px] font-semibold">{c.score.total}</span>
                 <div className="min-w-0 flex-1">
@@ -138,7 +146,7 @@ function Opportunities({ all, total, heavy }: { all: Candidate[]; total: number;
                 </div>
                 <span className="num font-medium">{bytes(sizeOf(c, metric))}</span>
                 <Actions path={c.path} />
-              </div>
+              </Line>
             )} />
           )}
         </section>
@@ -183,7 +191,7 @@ function Why({ c, heavy }: { c: Candidate | null; heavy: { path: string[]; ownAl
       <Title name={c.name} location={absolute(c.path)} />
       <div className="num text-[25px] leading-none font-semibold tracking-tight">{bytes(sizeOf(c, metric))}</div>
       <div className="flex flex-wrap gap-1.5">
-        <Button icon={AddIcon} disabled={c.queued} onClick={() => addToCleanup([c.path], 'planner')}>{c.queued ? 'In review' : 'Add to review'}</Button>
+        <Button icon={AddIcon} aria-pressed={c.queued || undefined} onClick={() => (c.queued ? openReview(c.path) : addToCleanup([c.path], 'planner'))}>{c.queued ? 'Already added' : 'Add to review'}</Button>
         <Button icon={<Orbit size={14} />} onClick={() => showInUniverse(c.path, false)}>Show on map</Button>
         {c.group && <Button onClick={() => { useStore.setState({ dupGroup: c.group }); go('duplicates'); }}>See all copies</Button>}
       </div>
@@ -204,33 +212,47 @@ function Why({ c, heavy }: { c: Candidate | null; heavy: { path: string[]; ownAl
   );
 }
 
-function Queue({ items }: { items: QueueItem[] }) {
+function Queue({ items, at, onAt }: { items: QueueItem[]; at: Path | null; onAt: (p: Path | null) => void }) {
   const metric = useMetric();
   const snap = useSnapshot();
+  const bin = useStore((s) => s.boot?.trash ?? 'Trash');
   const [off, setOff] = useState(new Set<string>());
   const on = items.filter((i) => !off.has(key(i.path)));
+  const once = outermost(on);
+  // An item inside a waiting folder is found through that folder.
+  const row = at ? items.findIndex((i) => at.length >= i.path.length && i.path.every((x, n) => x === at[n])) : -1;
+  const open = row < 0 ? null : items[row].path;
   const remove = (list: QueueItem[]) => attempt(async () => {
     await call('queueRemove', { snapshot: snap!.id, paths: list.map((i) => i.path) });
     useStore.setState((s) => ({ revision: s.revision + 1 }));
+    toast('info', list.length === 1 ? `“${list[0].path.at(-1)}” is off the list. Nothing was moved.` : `${plural(list.length, 'item')} off the list. Nothing was moved.`, {
+      label: 'Undo', run: async () => { await attempt(() => call('queueAdd', { snapshot: snap!.id, paths: list.map((i) => i.path), source: 'manual' })); useStore.setState((s) => ({ revision: s.revision + 1 })); },
+    });
   });
-  if (!items.length) return <Empty icon={<ListChecks size={30} strokeWidth={1.4} />} title="Nothing in review">Add files from the opportunities, the map, Large Files or Duplicate Finder. They wait here until you decide.</Empty>;
+  if (!items.length) return <Empty icon={<ListChecks size={30} strokeWidth={1.4} />} title="Nothing in review">Add files or folders from the map, Large Files, the opportunities or Duplicate Finder. They wait here, untouched, until you decide.</Empty>;
   return (
     <>
-      <section className="glass flex min-h-0 flex-initial flex-col p-2" data-testid="cleanup-queue">
-        <List fit items={items} height={40} label="Files in review" render={(i) => {
-          const k = key(i.path);
-          return (
-            <div className="row h-[39px] gap-3 px-2.5">
-              <Check2 on={!off.has(k)} onChange={() => setOff((s) => togglePaths(s, [i.path], !s.has(k)))} label={`Include ${i.path.at(-1)}`} />
-              <Dot cat={i.cat} /><span className="min-w-0 flex-1 truncate" title={i.path.join(' / ')}><span className="font-medium">{i.path.at(-1)}</span><span className="text-dim">  {i.path.slice(0, -1).join(' / ')}</span></span>
-              <span className="text-dim">Added {ago(i.added)}</span><span className="num w-[80px] text-right">{bytes(sizeOf(i, metric))}</span><Actions path={i.path} />
-              <Button kind="ghost" icon={<X size={14} />} aria-label={`Remove ${i.path.at(-1)} from review`} onClick={() => remove([i])} />
-            </div>
-          );
-        }} />
-      </section>
-      <Banner action={<><Button onClick={() => remove(items)}>Clear list</Button><Button kind="solid" disabled={!on.length} onClick={() => useStore.setState({ cleanup: on.map((i) => i.path) })}>Review {on.length} and move</Button></>}>
-        {plural(on.length, 'file')}, {bytes(on.reduce((a, i) => a + sizeOf(i, metric), 0))}. The next step checks each file on disk and asks once more.
+      <div className="flex min-h-0 flex-1">
+        <section className="glass flex max-h-full min-w-0 flex-1 flex-col self-start p-2" data-testid="cleanup-queue">
+          <List fit items={items} height={40} label="Items in review" scrollTo={row < 0 ? undefined : row} render={(i) => {
+            const k = key(i.path);
+            return (
+              <Line tabIndex={0} aria-selected={!!open && key(open) === k} className="row h-[39px] cursor-default gap-3 px-2.5" onClick={() => onAt(open && key(open) === k ? null : i.path)} onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter') onAt(i.path); if (e.key === 'Delete') remove([i]); }}>
+                <Check2 on={!off.has(k)} onChange={() => setOff((s) => togglePaths(s, [i.path], !s.has(k)))} label={`Include ${i.path.at(-1)}`} />
+                {i.isDir ? <Folder size={14} className="-mx-0.5 shrink-0 text-soft" aria-label="Folder" /> : <Dot cat={i.cat} />}
+                <span className="min-w-0 flex-1 truncate" title={i.path.join(' / ')}><span className="font-medium">{i.path.at(-1)}</span><span className="text-dim">  {i.path.slice(0, -1).join(' / ')}</span></span>
+                {i.isDir && <span className="num shrink-0 text-dim">{plural(i.files, 'file')}</span>}
+                {i.level === 'caution' && <ShieldAlert size={13} className="shrink-0 text-warn" aria-label={`Needs care. ${i.levelReason ?? ''}`} />}
+                <span className="shrink-0 text-dim">Added {ago(i.added)}</span><span className="num w-[80px] shrink-0 text-right">{bytes(sizeOf(i, metric))}</span><Actions path={i.path} isDir={i.isDir} />
+                <Button kind="ghost" icon={<X size={14} />} aria-label={`Remove ${i.path.at(-1)} from review`} title="Take it off the list. Nothing is moved" onClick={(e) => { e.stopPropagation(); remove([i]); }} />
+              </Line>
+            );
+          }} />
+        </section>
+        <Inspector at={open} onClose={() => onAt(null)} />
+      </div>
+      <Banner action={<><Button onClick={() => remove(items)}>Clear list</Button><Button kind="danger" icon={<Trash2 size={14} />} disabled={!on.length} onClick={() => useStore.setState({ cleanup: on.map((i) => i.path) })}>Move {count(on.length)} to {bin}</Button></>}>
+        {itemsText(on.filter((i) => !i.isDir).length, on.filter((i) => i.isDir).length)}, {bytes(once.reduce((a, i) => a + sizeOf(i, metric), 0))}{once.length < on.length ? ', items inside a listed folder counted once' : ''}. Each item is checked on disk before you confirm.
       </Banner>
     </>
   );
@@ -245,19 +267,19 @@ export function CleanupLog() {
   const items = useLoad(() => (open ? call('cleanupItems', { op: open }) : null), [open]);
   if (error) return <Failed message={error} />;
   if (!data) return <Skeleton className="flex-1" />;
-  if (!data.length) return <Empty title="No cleanups yet">Every cleanup is recorded here with the result for each file.</Empty>;
+  if (!data.length) return <Empty title="No cleanups yet">Every cleanup is recorded here with the result for each item.</Empty>;
   return (
     <div className="scroll grid min-h-0 flex-1 content-start gap-1.5" data-testid="cleanup-log">
       {data.map((o) => (
         <div key={o.id} className="glass">
           <button type="button" aria-expanded={open === o.id} className="flex w-full items-center gap-4 px-4 py-2.5 text-left" onClick={() => setOpen(open === o.id ? null : o.id)}>
             <span className="w-[150px] font-medium">{ago(o.started)}</span><span className="w-[130px]">{OP[o.status]}</span>
-            <span className="num flex-1 truncate text-soft">{o.moved} of {plural(o.selected, 'file')} moved to {trash}{o.failed ? `, ${o.failed} failed` : ''}, {o.root}</span><span className="num font-medium">{bytes(o.logical)}</span>
+            <span className="num flex-1 truncate text-soft">{count(o.moved)} of {plural(o.selected, 'item')} moved to {trash}{o.files > o.moved ? ` with ${plural(o.files, 'file')}` : ''}{o.failed ? `, ${o.failed} failed` : ''}, {o.root}</span><span className="num font-medium">{bytes(o.logical)}</span>
           </button>
           {open === o.id && (
             <ul className="scroll max-h-[260px] border-t border-line px-4 py-2">
-              <li className="pb-1 text-dim">{o.moved > 0 ? `Expected to free ${bytes(o.allocated)} once the ${trash} is emptied.` : 'No file was moved or deleted.'}{o.freeBefore !== null && o.freeAfter !== null && ` Free space before ${bytes(o.freeBefore)}, after ${bytes(o.freeAfter)}.`}</li>
-              {items.data?.map((i) => <li key={key(i.path)} className="flex gap-3 py-1"><span className="w-[62px] shrink-0 text-soft">{i.moved ? 'Moved' : 'Failed'}</span><span className="selectable min-w-0 flex-1 break-all">{key(i.path)}{i.error && <span className="block text-soft">{i.error}</span>}</span><span className="num">{bytes(i.logical)}</span></li>)}
+              <li className="pb-1 text-dim">{o.moved > 0 ? `Expected to free ${bytes(o.allocated)} once the ${trash} is emptied.` : 'Nothing was moved or deleted.'}{o.freeBefore !== null && o.freeAfter !== null && ` Free space before ${bytes(o.freeBefore)}, after ${bytes(o.freeAfter)}.`}</li>
+              {items.data?.map((i) => <li key={key(i.path)} className="flex gap-3 py-1"><span className="w-[62px] shrink-0 text-soft">{i.moved ? 'Moved' : 'Failed'}</span><span className="selectable min-w-0 flex-1 break-all">{key(i.path)}{i.isDir && <span className="text-dim"> (folder, {plural(i.files, 'file')})</span>}{i.error && <span className="block text-soft">{i.error}</span>}</span><span className="num">{bytes(i.logical)}</span></li>)}
             </ul>
           )}
         </div>

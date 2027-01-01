@@ -1,0 +1,17 @@
+<section class="space" id="space" aria-labelledby="space-title">
+  <div class="wrap">
+    <div class="split">
+      <h2 id="space-title">Ask a drive what is taking its space</h2>
+      <p>Folders hide their weight. DiskVerse measures every file once and answers from five angles, by file size or by the space really used on disk.</p>
+    </div>
+    <div class="asks" role="group" aria-label="Question">
+      <button type="button" aria-pressed="true" data-ask="files">The largest files</button><button type="button" aria-pressed="false" data-ask="folders">The heaviest folders</button><button type="button" aria-pressed="false" data-ask="kinds">Which kinds of files</button><button type="button" aria-pressed="false" data-ask="old">Untouched for two years</button><button type="button" aria-pressed="false" data-ask="archives">Archives and disk images</button>
+    </div>
+    <div class="strip" id="strip" aria-hidden="true"></div>
+    <div class="answer">
+      <p class="total" aria-live="polite"><strong id="ask-gb">0 GB</strong><span id="ask-note"></span></p>
+      <ol id="ask-list"></ol>
+    </div>
+    <p class="fine">Sample drive, 412 GB. In the app these lists come from your own scan, and every row leads to the file.</p>
+  </div>
+</section>

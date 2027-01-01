@@ -46,6 +46,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: node scripts/check-version.mjs
+      - run: npx tsc --noEmit -p .
       - run: npm test
       - run: npm run build
       - run: cargo build --release -p diskverse-bridge

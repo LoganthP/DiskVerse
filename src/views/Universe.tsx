@@ -1,17 +1,18 @@
 import { ArrowLeft, ArrowRight, ArrowUp, Columns2, Focus, LayoutGrid, Orbit, PanelLeft, PanelRight, Search, Sparkle, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { BulkBar } from '../components/Bulk';
 import { ContextMenu, type MenuState } from '../components/Menu';
 import { Inspector } from '../components/Inspector';
-import { List } from '../components/List';
+import { Line, List } from '../components/List';
 import { Banner, Button, CategoryBar, Check2, Dot, Empty, Failed, Modal, Presence, PathText, Segmented, Side, Skeleton, SkeletonRows, SortHead } from '../components/ui';
 import { ago, bytes, dateTime, delta, fileDate, fileDateTime, key, parent, percent, plural, rootName, sizeOf } from '../lib/format';
 import { CATS, LABEL, LEGEND, palette, rampColor } from '../lib/colors';
 import { prefetch, useDebounced, useLoad, useQuery, useSticky, useTheme } from '../lib/hooks';
-import { addToCleanup, compareMarked, go, goBack, goForward, locate, navigate, pick, preview, saveSettings, select, setFull, showInUniverse, startScan, togglePanel, up, useMetric, useOffline, useSnapshot, useStore, type Mode, type Tint } from '../lib/store';
+import { compareMarked, go, goBack, goForward, locate, navigate, pick, preview, saveSettings, select, setFull, showInUniverse, startScan, togglePanel, up, useMetric, useOffline, useSnapshot, useStore, type Mode, type Tint } from '../lib/store';
 import { call } from '../lib/transport';
 import { ATTR, type Category, type CatStat, type Item, type Path, type Snapshot, type SortKey, type TreeNode } from '../lib/types';
 import { StorageMap } from '../viz/StorageMap';
-import { NoScan } from './common';
+import { InReview, isMenuKey, NoScan, useReview } from './common';
 
 export function Universe() {
   const snap = useSnapshot();
@@ -49,6 +50,7 @@ function Explorer({ snap }: { snap: Snapshot }) {
   const { path, back, forward, selected, marked, mode, focus: quiet, full, panels, compare, cats, tint } = useStore();
   const focus = quiet || full;
   const offline = useOffline();
+  const trash = useStore((s) => s.boot?.trash ?? 'Trash');
   const metric = useMetric();
   const theme = useTheme();
   const wants3d = useStore((s) => s.settings.view3d !== 'off');
@@ -65,7 +67,7 @@ function Explorer({ snap }: { snap: Snapshot }) {
     document.documentElement.style.setProperty('--glow', palette(theme)[top]);
   }, [here, metric, theme]);
   const closeMenu = useCallback(() => setMenu(null), []);
-  const openMenu = useCallback((p: Path, isDir: boolean, x: number, y: number) => setMenu({ path: p, isDir, x, y }), []);
+  const openMenu = useCallback((p: Path, isDir: boolean, x: number, y: number) => setMenu({ path: p, isDir, x, y, many: useStore.getState().marked }), []);
   const pair = marked.length === 2 ? (marked as [Path, Path]) : null;
   const map = { mode, metric, marked, tint, cats, title: path.at(-1) ?? rootName(snap.root), onNavigate: navigate, onUp: up, onPick: pick, onSelect: select, onPreview: preview, onMenu: openMenu };
   const t = tree.data;
@@ -97,16 +99,14 @@ function Explorer({ snap }: { snap: Snapshot }) {
       </div>
       {offline && <Banner tone="warn">{snap.volume?.label} is not connected. This is its scan from {dateTime(snap.finished ?? snap.started)}; files cannot be opened or moved.</Banner>}
       {snap.stale > 0 && !offline && (
-        <Banner tone="warn" action={<Button onClick={() => startScan([snap.root])}>Scan again</Button>}>
-          {plural(snap.stale, 'file')} moved to the trash since this scan. The map still shows the scan from {dateTime(snap.finished ?? snap.started)}.
+        <Banner action={<Button onClick={() => startScan([snap.root])}>Scan again</Button>}>
+          {plural(snap.stale, 'file')} moved to the {trash} since this scan. The map leaves {snap.stale === 1 ? 'it' : 'them'} out. The space is free once you empty the {trash}.
         </Banner>
       )}
       {marked.length > 1 && (
-        <Banner action={<>
+        <BulkBar paths={marked} source="manual" onClear={() => select(null)}>
           <Button disabled={!pair} title={pair ? undefined : 'Select exactly two items to compare them'} icon={<Columns2 size={14} />} onClick={() => pair && compareMarked(pair)}>Compare</Button>
-          <Button onClick={() => addToCleanup(marked, 'manual')}>Add to cleanup review</Button>
-          <Button kind="ghost" onClick={() => select(null)}>Clear</Button>
-        </>}>{marked.length} items selected</Banner>
+        </BulkBar>
       )}
       <div className="flex min-h-0 flex-1">
         {!focus && panels.left && <FolderList snap={snap} path={path} onMenu={openMenu} />}
@@ -213,6 +213,7 @@ function FolderList({ snap, path, onMenu }: { snap: Snapshot; path: Path; onMenu
     load(rows.items.length).then((r) => setRows((o) => (o === rows ? { ...o, items: [...o.items, ...r.items], total: r.total } : o)), () => {});
   }, [rows, load]);
   const keys = useMemo(() => new Set(marked.map(key)), [marked]);
+  const waiting = useReview();
   const top = Math.max(1, ...(rows?.items.slice(0, 50).map((i) => sizeOf(i, metric)) ?? []));
   const total = rows?.items.reduce((a, i) => a + sizeOf(i, metric), 0) ?? 0;
   const head = { sort, desc, onSort: (k: SortKey, d: boolean) => { setSort(k); setDesc(d); } };
@@ -235,8 +236,8 @@ function FolderList({ snap, path, onMenu }: { snap: Snapshot; path: Path; onMenu
         <List
           items={rows.items} height={searching ? 46 : 34} label="Folder contents" onEnd={more} scrollTo={selected ? rows.items.findIndex((i) => key(i.path) === key(selected)) : undefined}
           render={(i) => (
-            <div
-              role="option" aria-selected={keys.has(key(i.path))} tabIndex={0} title={i.path.join(' / ')} className={`row relative cursor-default gap-2 px-1.5 ${searching ? 'h-[45px]' : 'h-[33px]'}`}
+            <Line
+              aria-selected={keys.has(key(i.path))} tabIndex={0} title={i.path.join(' / ')} className={`row relative cursor-default gap-2 px-1.5 ${searching ? 'h-[45px]' : 'h-[33px]'}`}
               onPointerEnter={() => i.isDir && !searching && prefetch('inspect', { snapshot: snap.id, path: i.path })}
               onClick={(e) => {
                 if (e.detail > 1) { if (e.detail === 2) i.isDir ? navigate(i.path) : (select(i.path), preview(i.path)); return; }
@@ -245,19 +246,20 @@ function FolderList({ snap, path, onMenu }: { snap: Snapshot; path: Path; onMenu
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') { e.stopPropagation(); if (i.isDir) navigate(i.path); else { select(i.path); preview(i.path); } }
-                if (e.key === ' ') { e.preventDefault(); select(i.path, true); }
+                if (e.key === ' ') { e.preventDefault(); e.stopPropagation(); select(i.path, true); }
+                if (isMenuKey(e)) { e.preventDefault(); if (!keys.has(key(i.path))) select(i.path); const r = e.currentTarget.getBoundingClientRect(); onMenu(i.path, i.isDir, r.left + 40, r.bottom); }
               }}
               onContextMenu={(e) => { e.preventDefault(); if (!keys.has(key(i.path))) select(i.path); onMenu(i.path, i.isDir, e.clientX, e.clientY); }}
             >
               <Check2 on={keys.has(key(i.path))} onChange={() => select(i.path, true)} label={`Select ${i.name}`} />
               <Dot cat={i.cat} />
-              <span className="min-w-0 flex-1"><span className={`block truncate ${i.isDir ? 'font-medium' : 'text-soft'}`}>{i.name}{i.isDir && <span className="text-dim"> /</span>}</span>
+              <span className="min-w-0 flex-1"><span className={`block truncate ${i.isDir ? 'font-medium' : 'text-soft'}`}>{i.name}{i.isDir && <span className="text-dim"> /</span>}{waiting.has(key(i.path)) && <> <InReview /></>}</span>
                 {searching && <PathText path={parent(i.path)} className="text-[12px] text-dim" />}</span>
               <span className="num shrink-0 text-soft">{sort === 'modified' ? fileDate(i.modified) : i.attrs & ATTR.unread ? 'Unread' : bytes(sizeOf(i, metric))}</span>
               <span className="absolute right-1.5 bottom-px left-[50px] h-[2px]" aria-hidden>
                 <span className="block h-full rounded bg-dim/45" style={{ width: `${(sizeOf(i, metric) / top) * 100}%` }} />
               </span>
-            </div>
+            </Line>
           )}
         />
       )}

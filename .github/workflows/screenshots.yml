@@ -1,0 +1,25 @@
+# Takes the pictures of the website on Windows, from the real app and real folders.
+# Run it by hand, look at the result, then commit it to website/public/shots.
+name: Pictures
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci && npm run build
+      - run: cargo build --release -p diskverse-bridge
+      - working-directory: website
+        run: npm ci && npx playwright install chromium && node scripts/shots.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shots
+          path: website/public/shots

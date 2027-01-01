@@ -17,6 +17,9 @@
 | `npm test` | Interface unit and component tests |
 | `npm run build && cargo build --release -p diskverse-bridge && npm run e2e` | End-to-end tests |
 | `cargo run --release -p diskverse-core --example bench -- --files 1000000` | Benchmark (`--path DIR` for a real folder) |
+| `npm --prefix website ci`, then `npm --prefix website run dev` | The website with live reload |
+| `npm --prefix website run build && npm --prefix website test` | Website build and its tests in a browser |
+| `node scripts/check-version.mjs` | Check that every file names the same version |
 | `npm run icons` | Redraw icons and installer art from `src/lib/brand.js` (needs `rsvg-convert` and ImageMagick) |
 
 ### Windows installer from Linux

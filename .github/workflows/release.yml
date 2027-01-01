@@ -1,46 +1,40 @@
-# Push a tag such as v1.0.0 to build installers and collect them in a draft release.
+# Push a tag such as v1.3.0. The release appears only after everything below has passed:
+#   version check, interface and engine tests on Windows, audit, build, installing, starting,
+#   upgrading and removing the real installer, and a checksum of the uploaded file.
+# Then the website is rebuilt with the new version.
 #
-# Everything about signing is optional and driven by repository settings:
-#   vars.UPDATE_PUBKEY + secrets.TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)  verified in-app updates
-#   secrets.APPLE_*                                                    macOS signing, notarization
-# Without them the installers are unsigned, and the release notes say so.
+# Signed in-app updates are optional: vars.UPDATE_PUBKEY + secrets.TAURI_SIGNING_PRIVATE_KEY(_PASSWORD).
 name: Release
 on:
   push:
     tags: ['v*']
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: windows-latest, args: '--bundles nsis' }
-          - { os: macos-latest, args: '--target universal-apple-darwin --bundles app,dmg' }
-          - { os: ubuntu-22.04, args: '--bundles appimage,deb' }
-    runs-on: ${{ matrix.os }}
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Tag matches the app version
-        shell: bash
-        run: test "v$(node -p "require('./src-tauri/tauri.conf.json').version")" = "$GITHUB_REF_NAME"
-      - name: Linux libraries
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: The tag, the app and the changelog name the same version
+        run: node scripts/check-version.mjs
+      - run: cargo fmt --all --check
+      - run: cargo clippy -p diskverse-platform -p diskverse-core -p diskverse-bridge --all-targets -- -D warnings
+      - run: npx tsc --noEmit -p .
+      - run: npm test
+      # Real files, the real Recycle Bin.
       - run: cargo test -p diskverse-platform -p diskverse-core
+      - run: npm audit --audit-level=high
       - name: Turn on update packages when a signing key exists
         id: updates
         shell: bash
@@ -53,35 +47,57 @@ jobs:
             echo "DISKVERSE_UPDATE_PUBKEY=$PUBKEY" >> "$GITHUB_ENV"
             echo "DISKVERSE_UPDATE_URL=https://github.com/$GITHUB_REPOSITORY/releases/latest/download/latest.json" >> "$GITHUB_ENV"
           fi
-      - uses: tauri-apps/tauri-action@v0
+      - run: npx tauri build --bundles nsis ${{ steps.updates.outputs.args }}
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        with:
-          tagName: ${{ github.ref_name }}
-          releaseName: DiskVerse ${{ github.ref_name }}
-          releaseBody: See CHANGELOG.md. Verify downloads with SHA256SUMS.txt. Check the signature status of each installer before you announce it.
-          releaseDraft: true
-          args: ${{ matrix.args }} ${{ steps.updates.outputs.args }}
-      - name: Report the Windows signature status
-        if: runner.os == 'Windows'
+      - name: Install, start, upgrade and remove it
+        timeout-minutes: 10
+        run: ./scripts/verify-windows-installer.ps1
+      - name: Report the signature status
         run: Get-ChildItem target/release/bundle/nsis/*.exe | Get-AuthenticodeSignature | Format-List Path, Status | Out-File -Append $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: target/release/bundle/nsis/DiskVerse_*
+          if-no-files-found: error
 
-  checksums:
-    needs: build
+  publish:
+    needs: windows
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: files
+      - name: Checksums
+        working-directory: files
         run: |
-          mkdir files && cd files
-          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"
+          test -s DiskVerse_*_x64-setup.exe
           sha256sum * > SHA256SUMS.txt
-          gh release upload "$GITHUB_REF_NAME" SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
+          cat SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload as a draft, compare what arrived, then publish
+        run: |
+          node scripts/release-notes.mjs > notes.md
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "DiskVerse $GITHUB_REF_NAME" --notes-file notes.md
+          gh release upload "$GITHUB_REF_NAME" files/* --clobber
+          mkdir check && cd check
+          gh release download "$GITHUB_REF_NAME"
+          sha256sum -c SHA256SUMS.txt
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+
+  # GitHub Pages accepts deployments from main only, not from a tag, so the website workflow is started there.
+  website:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run pages.yml --ref main --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}

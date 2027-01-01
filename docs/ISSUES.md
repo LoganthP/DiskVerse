@@ -1,5 +1,22 @@
 # Issue register
 
+## 1.3.0
+
+| Found | Corrected |
+|---|---|
+| Dashboard cards touched the panels below (a negative margin under text columns) | One grid for all cards; a test measures every distance at five window sizes |
+| "scan of C::", "1715050 files", "1 files" | One way of writing counts and places |
+| "Fastest growing folders" listed a folder and all its parents, adding the same growth up to five times | Each place once; growth inside the Recycle Bin is named as such |
+| Folders had no cleanup actions, the inspector had an empty slot | Whole folders with their own checks; fixed order of actions |
+| Selecting a parent and its child counted both | Counted and moved once, and said so |
+| Totals and map still showed moved files until the next scan | The view, see ARCHITECTURE.md |
+| A selection could point at something that had just been moved | Open folder, selection and history of places are checked again after each cleanup |
+| The space bar on a list row ticked it and opened a preview | Only ticks |
+| Menus near the lower edge were cut off | Placed by their real height; focus returns on Escape |
+| Buttons inside list options are not reachable for screen readers; 17 px check boxes; two grey tones below 4.5:1 | Grids with rows, 25 px targets, corrected tones; checked by axe on every page in both themes |
+| Removing index rows of a moved folder read the whole scan's index | One equality and one range per table |
+| Adding to review threw away finished analyses | Only the planner's answer is renewed |
+
 ## 1.2.0
 
 Found in two screen recordings of 1.1.0 on a Windows PC with a system drive and a 14.4 GB exFAT USB stick, and while testing the

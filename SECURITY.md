@@ -5,7 +5,7 @@
 - **No network use** except an update check you start yourself, and only in builds with an update address. The content policy
   blocks the interface from contacting anything else.
 - **No administrator rights.** The app never asks for elevation. Inaccessible folders are reported.
-- **No permanent deletion.** The only destructive action moves files to the Recycle Bin or Trash. On Windows it uses a
+- **No permanent deletion.** The only destructive action moves files and folders to the Recycle Bin or Trash. On Windows it uses a
   recycle-only shell call: if the bin cannot take a file, the file stays where it is.
 - **No launching of programs.** Opening an executable, script, installer or shortcut from the app is refused.
 
@@ -18,12 +18,17 @@
 | A folder swapped for a link | The real parent folder must still be inside the scanned location, checked at review and again at the move |
 | File changed after review | Size, time and identity are compared again immediately before moving |
 | Losing the last copy | A duplicate moves only while a byte-identical copy that is not selected still exists |
+| A folder that is not what was reviewed | A checksum over every path, size and date below it, plus its identity, compared at review and again right before the move |
+| A folder that holds more than it seems | Refused if it contains a protected place, system files, another drive, online-only files or anything unreadable. Account folders such as Desktop or AppData never move |
+| Links inside a folder | Listed, never followed. The link moves, its target stays |
+| Counting or moving something twice | Items inside a selected folder are folded into it; a plan works once |
 | System damage | OS, program, app-data and user-protected locations are enforced in the engine, not in the interface |
 | Hostile file names | Rendered as text only; formula characters are defused in CSV exports; undecodable names are never acted on |
 | Interface compromise | Strict CSP, no remote content, and a capability file without file, shell or HTTP access |
 | Tampered updates | Packages must match the public key compiled into the app |
 
-Between the last check and the move a very small window remains in which another program could replace a file. The result
+Between the last check and the move a small window remains in which another program could change something; for a folder with
+hundreds of thousands of files it can be seconds. The result
 would still be in the Recycle Bin.
 
 ## Your data
