@@ -213,7 +213,25 @@ test('dashboard cards never touch and keep one distance', async ({ rig, page }) 
   await expect(page.getByTestId('type-chart').getByRole('button').first()).toBeVisible();
   for (const [width, height] of [[1920, 1080], [1600, 900], [1366, 768], [1280, 800], [1080, 680]]) {
     await page.setViewportSize({ width, height });
-    await page.waitForTimeout(250);
+    if (process.platform === 'linux') {
+      // Let fonts, ResizeObserver and the grid settle before checking the final gaps.
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        let previous = '';
+        let stable = 0;
+        const deadline = performance.now() + 5000;
+        while (stable < 3) {
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+          const cards = [...document.querySelectorAll('.cards > * > * > *')];
+          const bounds = JSON.stringify(cards.map(card => card.getBoundingClientRect()));
+          stable = cards.length && bounds === previous ? stable + 1 : 0;
+          previous = bounds;
+          if (performance.now() > deadline) throw new Error('Dashboard geometry did not settle');
+        }
+      });
+    } else {
+      await page.waitForTimeout(250);
+    }
     const gaps = await page.evaluate(() => {
       const r = [...document.querySelectorAll('.cards > * > * > *')].map((e) => e.getBoundingClientRect());
       const bad: string[] = [];
