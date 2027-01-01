@@ -59,12 +59,10 @@ fn an_unchanged_folder_has_no_differences_and_costs_nothing() {
     for i in 0..200 {
         r.file(&format!("d{}/f{i}", i % 20), &[1; 50]);
     }
-    // Flush the Windows fixture before comparing metadata from two scans.
+    // On NTFS the first traversal can refresh directory metadata in the parent index.
+    // Compare consecutive scans after that initial enumeration.
     #[cfg(windows)]
-    for i in 0..200 {
-        let path = r.root().join(format!("d{}/f{i}", i % 20));
-        std::fs::OpenOptions::new().write(true).open(path).unwrap().sync_all().unwrap();
-    }
+    r.scan();
     let a = r.scan();
     let blocks = || {
         let c = rusqlite::Connection::open(r.data.join("diskverse.db")).unwrap();
